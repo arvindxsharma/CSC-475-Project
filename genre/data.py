@@ -53,3 +53,22 @@ def find_audio_dir(root: str | Path) -> Path:
         "Expected audios/, audio/, or clips/. "
         "Extract the complete multipart audios archive first."
     )
+
+
+def resolve_audio_path(audio_dir: str | Path, track_id: str) -> Path | None:
+    """Return the absolute audio file path for a song ID, or None.
+
+    Search direct children in .mp3, .wav, .flac, .ogg order. Ignore directories,
+    unfinished downloads, and IDs containing path components. No audio is read.
+    """
+    if (
+        not track_id or track_id in {".", ".."}
+        or "/" in track_id or "\\" in track_id or ":" in track_id
+    ):
+        return None
+    audio_dir = Path(audio_dir).expanduser()
+    for extension in (".mp3", ".wav", ".flac", ".ogg"):
+        path = audio_dir / f"{track_id}{extension}"
+        if path.is_file():
+            return path.resolve()
+    return None

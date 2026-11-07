@@ -79,5 +79,39 @@ class MetadataLoaderTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             data.find_audio_dir(self.root / "missing")
 
+
+    def test_resolve_audio_path_supports_all_audio_formats_and_string_paths(self):
+        for extension in (".mp3", ".wav", ".flac", ".ogg"):
+            with self.subTest(extension=extension):
+                track_id = "000123" + extension[1:]
+                expected = self.root / (track_id + extension)
+                expected.touch()
+                self.assertEqual(data.resolve_audio_path(str(self.root), track_id), expected.resolve())
+
+    def test_resolve_audio_path_prefers_mp3_when_multiple_formats_exist(self):
+        for extension in (".ogg", ".flac", ".wav", ".mp3"):
+            (self.root / ("song" + extension)).touch()
+        self.assertEqual(data.resolve_audio_path(self.root, "song"), (self.root / "song.mp3").resolve())
+
+    def test_resolve_audio_path_skips_directories_named_as_audio_files(self):
+        (self.root / "song.mp3").mkdir()
+        (self.root / "song.wav").touch()
+        self.assertEqual(data.resolve_audio_path(self.root, "song"), (self.root / "song.wav").resolve())
+
+    def test_resolve_audio_path_returns_none_without_a_matching_file(self):
+        for name in ("song.zip", "song.mp3.crdownload", "another.mp3"):
+            (self.root / name).touch()
+        self.assertIsNone(data.resolve_audio_path(self.root, "song"))
+        self.assertIsNone(data.resolve_audio_path(self.root / "missing", "song"))
+
+    def test_resolve_audio_path_rejects_ids_that_point_outside_audio_directory(self):
+        audio_dir = self.root / "audios"
+        audio_dir.mkdir()
+        (self.root / "escape.mp3").touch()
+        for track_id in ("", ".", "..", "../escape", "..\\escape", str(self.root / "escape")):
+            with self.subTest(track_id=track_id):
+                self.assertIsNone(data.resolve_audio_path(audio_dir, track_id))
+
+
 if __name__ == "__main__":
     unittest.main()
