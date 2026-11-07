@@ -1,4 +1,4 @@
-"""Read and validate the Music4All genre metadata TSV file."""
+"""Read Music4All metadata and locate its extracted audio directory."""
 
 import logging
 from pathlib import Path
@@ -35,3 +35,21 @@ def load_metadata(root: str | Path) -> pd.DataFrame:
     if result["id"].duplicated().any():
         raise ValueError("Duplicate song IDs found in id_genres.csv.")
     return result.sort_values("id").reset_index(drop=True)
+
+
+def find_audio_dir(root: str | Path) -> Path:
+    """Return the first extracted audios/, audio/, or clips/ directory.
+
+    Return an absolute Path. Files with these names do not count as folders;
+    compressed archives are never extracted automatically.
+    """
+    root = Path(root).expanduser().resolve()
+    for name in ("audios", "audio", "clips"):
+        directory = root / name
+        if directory.is_dir():
+            return directory
+    raise FileNotFoundError(
+        f"No extracted audio directory found under {root}. "
+        "Expected audios/, audio/, or clips/. "
+        "Extract the complete multipart audios archive first."
+    )

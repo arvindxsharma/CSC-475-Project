@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from genre import data
 from genre.data import load_metadata
 
 
@@ -54,6 +55,29 @@ class MetadataLoaderTests(unittest.TestCase):
         self.assertTrue(result.empty)
         self.assertEqual(list(result.columns), ["id", "genre"])
 
+
+    def test_audio_directory_prefers_audios_over_fallback_folders(self):
+        for name in ("audios", "audio", "clips"):
+            (self.root / name).mkdir()
+        result = data.find_audio_dir(str(self.root))
+        self.assertEqual(result, (self.root / "audios").resolve())
+
+    def test_audio_directory_falls_back_to_audio_then_clips(self):
+        (self.root / "audios").touch()
+        (self.root / "audio").mkdir()
+        (self.root / "clips").mkdir()
+        self.assertEqual(data.find_audio_dir(self.root), (self.root / "audio").resolve())
+        (self.root / "audio").rmdir()
+        self.assertEqual(data.find_audio_dir(self.root), (self.root / "clips").resolve())
+
+    def test_missing_audio_directory_explains_archive_extraction(self):
+        (self.root / "audios.zip").touch()
+        with self.assertRaisesRegex(FileNotFoundError, "Extract.*audios"):
+            data.find_audio_dir(self.root)
+
+    def test_nonexistent_dataset_root_reports_missing_audio_directory(self):
+        with self.assertRaises(FileNotFoundError):
+            data.find_audio_dir(self.root / "missing")
 
 if __name__ == "__main__":
     unittest.main()
