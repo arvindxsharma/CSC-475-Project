@@ -113,5 +113,98 @@ class MetadataLoaderTests(unittest.TestCase):
                 self.assertIsNone(data.resolve_audio_path(audio_dir, track_id))
 
 
+
+    def test_load_music4all_matches_audio_and_preserves_label_alignment(self):
+        self.write_metadata([("002", " Jazz,soul"), ("001", "Rock,pop"), ("missing", "folk")])
+        audio_dir = self.root / "audios"
+        audio_dir.mkdir()
+        (audio_dir / "001.mp3").touch()
+        (audio_dir / "002.wav").touch()
+        result = data.load_music4all(self.root)
+        self.assertEqual(result.to_dict("records"), [
+            {"id": "001", "path": str((audio_dir / "001.mp3").resolve()), "genre": "rock"},
+            {"id": "002", "path": str((audio_dir / "002.wav").resolve()), "genre": "jazz"},
+        ])
+        self.assertEqual(list(result.index), [0, 1])
+
+    def test_load_music4all_ranks_available_genres_with_alphabetical_ties(self):
+        self.write_metadata([
+            ("p1", "pop"), ("p2", "pop"), ("p3", "pop"),
+            ("r1", "rock"), ("r2", "rock"),
+            ("j1", "jazz"), ("j2", "jazz"),
+        ])
+        audio_dir = self.root / "audios"
+        audio_dir.mkdir()
+        for track_id in ("r1", "r2", "j1", "j2"):
+            (audio_dir / f"{track_id}.mp3").touch()
+        result = data.load_music4all(self.root, top_k=1)
+        self.assertEqual(list(result.id), ["j1", "j2"])
+        self.assertEqual(list(result.genre), ["jazz", "jazz"])
+
+    def test_load_music4all_samples_per_genre_reproducibly(self):
+        rows = [(f"{genre}{i}", genre) for genre in ("jazz", "rock") for i in range(8)]
+        self.write_metadata(rows)
+        audio_dir = self.root / "audios"
+        audio_dir.mkdir()
+        for track_id, _ in rows:
+            (audio_dir / f"{track_id}.mp3").touch()
+        first = data.load_music4all(self.root, per_genre_limit=2, seed=42)
+        again = data.load_music4all(self.root, per_genre_limit=2, seed=42)
+        self.assertTrue(first.equals(again))
+        self.assertEqual(first.genre.value_counts().to_dict(), {"jazz": 2, "rock": 2})
+        self.assertTrue(first.id.is_unique)
+        self.assertEqual(list(first.index), [0, 1, 2, 3])
+
+    def test_load_music4all_applies_global_limit_after_per_genre_limit(self):
+        rows = [(f"{genre}{i}", genre) for genre in ("jazz", "rock") for i in range(8)]
+        self.write_metadata(rows)
+        audio_dir = self.root / "audios"
+        audio_dir.mkdir()
+        for track_id, _ in rows:
+            (audio_dir / f"{track_id}.mp3").touch()
+        first = data.load_music4all(self.root, per_genre_limit=2, max_tracks=3, seed=7)
+        again = data.load_music4all(self.root, per_genre_limit=2, max_tracks=3, seed=7)
+        self.assertTrue(first.equals(again))
+        self.assertEqual(len(first), 3)
+        self.assertLessEqual(first.genre.value_counts().max(), 2)
+        self.assertTrue(first.id.is_unique)
+
+    def test_load_music4all_allows_unlimited_genres_and_defaults_to_ten(self):
+        rows = [(f"track{i:02d}", f"genre{i:02d}") for i in range(11)]
+        self.write_metadata(rows)
+        audio_dir = self.root / "audios"
+        audio_dir.mkdir()
+        for track_id, _ in rows:
+            (audio_dir / f"{track_id}.mp3").touch()
+        self.assertEqual(len(data.load_music4all(self.root)), 10)
+        result = data.load_music4all(self.root, top_k=None)
+        self.assertEqual(len(result), 11)
+        self.assertEqual(result.genre.nunique(), 11)
+
+    def test_load_music4all_empty_results_keep_expected_columns(self):
+        (self.root / "audios").mkdir()
+        for rows in ([], [("missing", "rock")]):
+            with self.subTest(rows=rows):
+                self.write_metadata(rows)
+                result = data.load_music4all(self.root)
+                self.assertTrue(result.empty)
+                self.assertEqual(list(result.columns), ["id", "path", "genre"])
+
+    def test_load_music4all_reports_unextracted_audio(self):
+        self.write_metadata([("song", "rock")])
+        (self.root / "audios.zip").touch()
+        with self.assertRaisesRegex(FileNotFoundError, "Extract"):
+            data.load_music4all(self.root)
+
+    def test_load_music4all_rejects_invalid_limits(self):
+        self.write_metadata([("song", "rock")])
+        (self.root / "audios").mkdir()
+        for name in ("top_k", "per_genre_limit", "max_tracks"):
+            for value in (0, -1, True, 1.5, "2"):
+                with self.subTest(name=name, value=value):
+                    with self.assertRaisesRegex(ValueError, name):
+                        data.load_music4all(self.root, **{name: value})
+
+
 if __name__ == "__main__":
     unittest.main()

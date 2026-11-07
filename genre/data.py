@@ -72,3 +72,47 @@ def resolve_audio_path(audio_dir: str | Path, track_id: str) -> Path | None:
         if path.is_file():
             return path.resolve()
     return None
+
+
+def load_music4all(
+    root: str | Path,
+    top_k: int | None = 10,
+    per_genre_limit: int | None = None,
+    max_tracks: int | None = None,
+    seed: int = 0,
+) -> pd.DataFrame:
+    """Return id/path/genre rows for available audio, without reading signals.
+
+    Rank genres after excluding missing audio; equal counts use alphabetical
+    order. Sample per genre before applying the overall limit, using seed for
+    reproducibility. The overall sample is not stratified and can omit genres.
+    Limits must be positive integers, or None for no limit. Paths are absolute.
+    """
+    for name, value in (
+        ("top_k", top_k), ("per_genre_limit", per_genre_limit), ("max_tracks", max_tracks)
+    ):
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 1
+        ):
+            raise ValueError(f"{name} must be a positive integer or None.")
+
+    frame = load_metadata(root)
+    audio_dir = find_audio_dir(root)
+    frame["path"] = [resolve_audio_path(audio_dir, track_id) for track_id in frame["id"]]
+    missing = frame["path"].isna()
+    logger.info("Excluded %d tracks without matching audio files.", int(missing.sum()))
+    frame = frame.loc[~missing, ["id", "path", "genre"]].copy()
+    frame["path"] = frame["path"].map(str)
+
+    if top_k is not None:
+        counts = frame.groupby("genre", sort=True).size()
+        keep = counts.sort_values(ascending=False, kind="stable").head(top_k).index
+        frame = frame.loc[frame["genre"].isin(keep)].copy()
+    if per_genre_limit is not None and not frame.empty:
+        frame = pd.concat([
+            group.sample(n=min(len(group), per_genre_limit), random_state=seed)
+            for _, group in frame.groupby("genre", sort=True)
+        ])
+    if max_tracks is not None and len(frame) > max_tracks:
+        frame = frame.sample(n=max_tracks, random_state=seed)
+    return frame.sort_values("id").reset_index(drop=True)
