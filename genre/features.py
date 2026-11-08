@@ -11,6 +11,7 @@ import soundfile as sf
 
 
 SR = 22050
+N_MFCC = 20
 
 
 def load_audio(path: str | Path, duration: float | None = 10.0) -> np.ndarray:
@@ -44,3 +45,20 @@ def load_audio(path: str | Path, duration: float | None = 10.0) -> np.ndarray:
     if not np.isfinite(signal).all():
         raise ValueError(f"Audio contains nonfinite samples: {path}")
     return signal
+
+
+def feature_names() -> list[str]:
+    """Return the ordered column names for the 68 audio features.
+
+    MFCC means precede MFCC standard deviations, then chroma means, spectral
+    contrast means, and the final spectral/energy statistics and tempo.
+    Component indices are zero-based. This function does not extract features.
+    """
+    names = [f"mfcc{i}_{stat}" for stat in ("mean", "std") for i in range(N_MFCC)]
+    names += [f"chroma{i}" for i in range(12)]
+    names += [f"contrast{i}" for i in range(7)]
+    names += [
+        "centroid_mean", "centroid_std", "bandwidth_mean", "rolloff_mean",
+        "zcr_mean", "zcr_std", "rms_mean", "rms_std", "tempo",
+    ]
+    return names
