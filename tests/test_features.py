@@ -174,3 +174,83 @@ class SignalFeatureTests(unittest.TestCase):
             with self.subTest(sr=sr):
                 with self.assertRaisesRegex(ValueError, "sr"):
                     features.features_from_signal(self.tone, sr=sr)
+
+
+class BatchFeatureTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.root = Path(self.temp_dir.name)
+        time = np.arange(22050) / 22050
+        self.first = self.root / "first.wav"
+        self.second = self.root / "second.wav"
+        sf.write(self.first, 0.25 * np.sin(2 * np.pi * 220 * time), 22050, subtype="FLOAT")
+        sf.write(self.second, 0.5 * np.sin(2 * np.pi * 880 * time), 22050, subtype="FLOAT")
+
+    def test_batch_preserves_generator_order_and_duplicate_files(self):
+        paths = (path for path in (str(self.second), self.first, self.second))
+        result = features.extract_features(paths, duration=None)
+        self.assertEqual(result.shape, (3, 68))
+        self.assertEqual(result.dtype, np.dtype("float32"))
+        self.assertTrue(np.isfinite(result).all())
+        centroid = features.feature_names().index("centroid_mean")
+        np.testing.assert_allclose(result[:, centroid], [880, 220, 880], atol=50)
+        np.testing.assert_array_equal(result[0], result[2])
+
+    def test_empty_inputs_return_zero_rows_with_all_feature_columns(self):
+        for paths in ([], iter(())):
+            with self.subTest(paths=type(paths).__name__):
+                result = features.extract_features(paths)
+                self.assertEqual(result.shape, (0, 68))
+                self.assertEqual(result.dtype, np.dtype("float32"))
+
+    def test_batch_forwards_default_duration_and_full_recording_option(self):
+        time = np.arange(12 * 22050) / 22050
+        signal = np.sin(2 * np.pi * 440 * time)
+        signal[:10 * 22050] *= 0.1
+        signal[10 * 22050:] *= 0.8
+        path = self.root / "changing.wav"
+        sf.write(path, signal, 22050, subtype="FLOAT")
+        default = features.extract_features([path])
+        explicit = features.extract_features([path], duration=10.0)
+        full = features.extract_features([path], duration=None)
+        np.testing.assert_array_equal(default, explicit)
+        rms = features.feature_names().index("rms_mean")
+        self.assertGreater(full[0, rms], default[0, rms] + 0.04)
+
+    def test_missing_and_corrupt_files_fail_with_filename_and_preserve_cause(self):
+        missing = self.root / "missing.wav"
+        corrupt = self.root / "corrupt.wav"
+        corrupt.write_bytes(b"not an audio file")
+        for bad_path in (missing, corrupt):
+            with self.subTest(path=bad_path.name):
+                paths = iter([self.first, bad_path, self.second])
+                with self.assertRaises(ValueError) as context:
+                    features.extract_features(paths)
+                self.assertIn(bad_path.name, str(context.exception))
+                self.assertIsNotNone(context.exception.__cause__)
+                self.assertEqual(next(paths), self.second)
+
+    def test_invalid_duration_fails_before_consuming_input(self):
+        for duration in (0, -1, True, False, float("nan"), float("inf"), "10"):
+            with self.subTest(duration=duration):
+                paths = iter([self.first])
+                with self.assertRaisesRegex(ValueError, "duration"):
+                    features.extract_features(paths, duration=duration)
+                self.assertEqual(next(paths), self.first)
+                with self.assertRaises(ValueError):
+                    features.extract_features([], duration=duration)
+
+    def test_batch_rejects_single_paths_and_noniterable_arguments(self):
+        for paths in (str(self.first), self.first, b"first.wav", None, 42):
+            with self.subTest(paths=repr(paths)):
+                with self.assertRaisesRegex(TypeError, "paths"):
+                    features.extract_features(paths)
+
+    def test_input_iterator_errors_are_not_reported_as_audio_errors(self):
+        def broken_paths():
+            yield self.first
+            raise RuntimeError("listing failed")
+
+        with self.assertRaisesRegex(RuntimeError, "listing failed"):
+            features.extract_features(broken_paths())

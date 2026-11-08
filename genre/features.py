@@ -1,5 +1,6 @@
 """Load audio signals for music genre classification."""
 
+from collections.abc import Iterable
 from math import isfinite
 from numbers import Real
 from pathlib import Path
@@ -107,3 +108,37 @@ def features_from_signal(y: np.ndarray, sr: float = SR) -> np.ndarray:
     if result.shape != (len(feature_names()),) or not np.isfinite(result).all():
         raise ValueError("Feature extraction produced an invalid feature vector.")
     return result
+
+
+def extract_features(
+    paths: Iterable[str | Path], duration: float | None = 10.0
+) -> np.ndarray:
+    """Return one float32 feature row per file, preserving order and duplicates.
+
+    Empty input returns shape (0, 68). A file loading or extraction failure
+    raises ValueError with its path and original cause; no rows are silently
+    skipped. Iterator errors propagate unchanged. No files are processed after
+    a failure. Duration follows load_audio(), including None for full audio.
+    """
+    if duration is not None and (
+        isinstance(duration, bool) or not isinstance(duration, Real)
+        or not isfinite(duration) or duration <= 0
+    ):
+        raise ValueError("duration must be a positive finite number or None.")
+    if isinstance(paths, (str, bytes, Path)):
+        raise TypeError("paths must be an iterable of audio paths, not a single path.")
+    try:
+        iterator = iter(paths)
+    except TypeError as error:
+        raise TypeError("paths must be an iterable of audio paths.") from error
+
+    rows = []
+    for path in iterator:
+        try:
+            signal = load_audio(path, duration=duration)
+            rows.append(features_from_signal(signal, sr=SR))
+        except (OSError, ValueError, ParameterError) as error:
+            raise ValueError(f"Could not extract features from {path}: {error}") from error
+    if not rows:
+        return np.empty((0, len(feature_names())), dtype=np.float32)
+    return np.vstack(rows).astype(np.float32, copy=False)
