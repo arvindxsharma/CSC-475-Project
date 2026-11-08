@@ -62,3 +62,48 @@ def feature_names() -> list[str]:
         "zcr_mean", "zcr_std", "rms_mean", "rms_std", "tempo",
     ]
     return names
+
+
+def features_from_signal(y: np.ndarray, sr: float = SR) -> np.ndarray:
+    """Return 68 float32 features in feature_names() order.
+
+    Accept a nonempty, finite, real mono signal. Resample to SR for consistent
+    frequency bands; zero-pad signals shorter than 2048 samples locally.
+    Chroma uses fixed equal-tempered tuning. Silence has zero estimated tempo.
+    The caller's signal is never modified.
+    """
+    if isinstance(sr, bool) or not isinstance(sr, Real) or not isfinite(sr) or sr <= 0:
+        raise ValueError("sr must be a positive finite sample rate.")
+    signal = np.asarray(y)
+    if signal.ndim != 1 or signal.size == 0:
+        raise ValueError("y must be a nonempty mono signal.")
+    if not np.issubdtype(signal.dtype, np.number) or np.iscomplexobj(signal):
+        raise ValueError("y must contain real numeric samples.")
+    signal = signal.astype(np.float64, copy=True)
+    if not np.isfinite(signal).all():
+        raise ValueError("y must contain only finite samples.")
+    if sr != SR:
+        signal = librosa.resample(signal, orig_sr=float(sr), target_sr=SR)
+    if signal.size < 2048:
+        signal = np.pad(signal, (0, 2048 - signal.size))
+
+    mfcc = librosa.feature.mfcc(y=signal, sr=SR, n_mfcc=N_MFCC)
+    chroma = librosa.feature.chroma_stft(y=signal, sr=SR, tuning=0.0).mean(axis=1)
+    contrast = librosa.feature.spectral_contrast(y=signal, sr=SR).mean(axis=1)
+    centroid = librosa.feature.spectral_centroid(y=signal, sr=SR)
+    bandwidth = librosa.feature.spectral_bandwidth(y=signal, sr=SR)
+    rolloff = librosa.feature.spectral_rolloff(y=signal, sr=SR)
+    zcr = librosa.feature.zero_crossing_rate(signal)
+    rms = librosa.feature.rms(y=signal)
+    onsets = librosa.onset.onset_strength(y=signal, sr=SR, aggregate=np.mean)
+    tempo, _ = librosa.beat.beat_track(onset_envelope=onsets, sr=SR)
+    tempo = float(np.asarray(tempo).reshape(-1)[0])
+
+    result = np.concatenate([
+        mfcc.mean(axis=1), mfcc.std(axis=1), chroma, contrast,
+        [centroid.mean(), centroid.std(), bandwidth.mean(), rolloff.mean(),
+         zcr.mean(), zcr.std(), rms.mean(), rms.std(), tempo],
+    ]).astype(np.float32)
+    if result.shape != (len(feature_names()),) or not np.isfinite(result).all():
+        raise ValueError("Feature extraction produced an invalid feature vector.")
+    return result

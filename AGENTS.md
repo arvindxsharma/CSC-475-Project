@@ -13,3 +13,4 @@ These rules apply to every future coding request for this project.
 - Reference: `C:/Users/Chosubin/Downloads/git_commit_message_rules.md`. The user's strict 50-character limit overrides that document's approximate recommendation.
 - Do not create a README or change the original draft at `D:/CSC 475/ECE-475-Project`.
 - Current development scope is genre classification through the November 8 PI1-PI3 milestone. Do not implement timing/scaling, augmentation, composer classification, or composition unless the user changes the scope.
+- When announcing the current or next coding step, always name both the file and function, for example `genre/features.py::features_from_signal()`.
