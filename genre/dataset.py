@@ -6,8 +6,11 @@ import tempfile
 from math import isfinite
 from numbers import Real
 from pathlib import Path
+from zipfile import BadZipFile
+from zlib import error as ZlibError
 
 import numpy as np
+from numpy.lib.npyio import NpzFile
 import pandas as pd
 
 from .features import extract_features, feature_names
@@ -126,3 +129,64 @@ def save_feature_dataset(dataset: dict, path: str | Path) -> Path:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
     return destination
+
+
+def load_feature_dataset(path: str | Path) -> dict:
+    """Restore a saved dataset without pickle, writes, or value normalization.
+
+    Return independent arrays plus feature-name and failure lists. Validate
+    the exact archive fields, finite float32 matrix, aligned Unicode metadata,
+    unique IDs/names, and JSON failure records. Archives are closed on every
+    path. Missing files raise FileNotFoundError; invalid contents raise
+    ValueError with the filename. Other filesystem errors propagate.
+    """
+    path = Path(path).expanduser()
+    if path.suffix.lower() != ".npz":
+        raise ValueError("path must have a .npz suffix.")
+    try:
+        with path.open("rb") as file:
+            archive = np.load(file, allow_pickle=False)
+            if not isinstance(archive, NpzFile):
+                raise ValueError("Expected an NPZ archive.")
+            with archive:
+                required = {"X", "ids", "y", "feature_names", "failures"}
+                if set(archive.files) != required or len(archive.files) != len(required):
+                    raise ValueError("Archive must contain exactly X, ids, y, feature_names, and failures.")
+                arrays = {key: archive[key] for key in required}
+
+        matrix, ids, labels = arrays["X"], arrays["ids"], arrays["y"]
+        names, saved_failures = arrays["feature_names"], arrays["failures"]
+        if (
+            not isinstance(matrix, np.ndarray) or matrix.ndim != 2
+            or matrix.dtype != np.float32 or not np.isfinite(matrix).all()
+        ):
+            raise ValueError("X must be a finite float32 matrix.")
+        for key, values in (("ids", ids), ("y", labels), ("feature_names", names)):
+            if not isinstance(values, np.ndarray) or values.ndim != 1 or values.dtype.kind != "U":
+                raise ValueError(f"{key} must be a one-dimensional Unicode string array.")
+            if any(not value.strip() for value in values):
+                raise ValueError(f"{key} must not contain blank strings.")
+        if names.size == 0 or matrix.shape != (ids.size, names.size) or labels.size != ids.size:
+            raise ValueError("Feature width and ID/label row counts must match the metadata.")
+        if np.unique(ids).size != ids.size or np.unique(names).size != names.size:
+            raise ValueError("ids and feature_names must contain unique values.")
+        if (
+            not isinstance(saved_failures, np.ndarray)
+            or saved_failures.shape != () or saved_failures.dtype.kind != "U"
+        ):
+            raise ValueError("failures must be a scalar Unicode JSON string.")
+        failures = json.loads(saved_failures.item())
+        if not isinstance(failures, list):
+            raise ValueError("failures must decode to a list.")
+        for item in failures:
+            if not isinstance(item, dict) or not {"id", "path", "error"}.issubset(item):
+                raise ValueError("Each failure must contain id, path, and error.")
+            if any(not isinstance(item[key], str) for key in ("id", "path", "error")):
+                raise ValueError("Failure id, path, and error values must be strings.")
+        json.dumps(failures, allow_nan=False)  # Reject nonfinite numbers, including nested extras.
+        return {
+            "X": matrix, "ids": ids, "y": labels,
+            "feature_names": names.tolist(), "failures": failures,
+        }
+    except (ValueError, EOFError, BadZipFile, ZlibError) as error:
+        raise ValueError(f"Invalid feature dataset {path}: {error}") from error

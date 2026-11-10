@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import numpy as np
 import pandas as pd
@@ -291,3 +292,168 @@ class FeatureDatasetSaveTests(unittest.TestCase):
                         dataset_module.save_feature_dataset(self.dataset, self.path)
                 self.assertEqual(self.path.read_bytes(), b"existing-cache")
                 self.assertEqual(set(self.root.iterdir()), {self.path})
+
+
+class FeatureDatasetLoadTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.root = Path(self.temp_dir.name)
+        self.path = self.root / "cache.npz"
+        self.dataset = {
+            "X": np.array([[-1.25, 2.5], [3.75, -4.5]], dtype=np.float32),
+            "ids": np.array(["0002", "0001"]),
+            "y": np.array(["재즈", "rock"]),
+            "feature_names": ["low", "high"],
+            "failures": [{"id": "bad", "path": "missing.wav", "error": "파일 없음", "extra": {"score": 0.5, "notes": [None, True]}}],
+        }
+        self.arrays = {
+            "X": self.dataset["X"], "ids": self.dataset["ids"], "y": self.dataset["y"],
+            "feature_names": np.asarray(self.dataset["feature_names"]),
+            "failures": np.asarray(json.dumps(self.dataset["failures"], ensure_ascii=False)),
+        }
+
+    def test_load_restores_order_unicode_and_independent_arrays(self):
+        self.path = self.root / "cache.NPZ"
+        dataset_module.save_feature_dataset(self.dataset, self.path)
+        original_bytes = self.path.read_bytes()
+        result = dataset_module.load_feature_dataset(str(self.path))
+        for key in ("X", "ids", "y"):
+            np.testing.assert_array_equal(result[key], self.dataset[key])
+            self.assertEqual(result[key].dtype, self.dataset[key].dtype)
+        self.assertEqual(result["feature_names"], ["low", "high"])
+        self.assertEqual(result["failures"], self.dataset["failures"])
+        self.assertEqual(self.path.read_bytes(), original_bytes)
+        result["X"][0, 0] = 99
+        again = dataset_module.load_feature_dataset(self.path)
+        self.assertEqual(again["X"][0, 0], -1.25)
+        self.path.unlink()  # Windows also verifies that archive handles were closed.
+
+    def test_load_accepts_empty_success_arrays_and_failure_records(self):
+        data = copy.deepcopy(self.dataset)
+        data.update(X=np.empty((0, 68), dtype=np.float32), ids=np.array([], dtype=str), y=np.array([], dtype=str), feature_names=feature_names())
+        dataset_module.save_feature_dataset(data, self.path)
+        result = dataset_module.load_feature_dataset(self.path)
+        self.assertEqual(result["X"].shape, (0, 68))
+        self.assertEqual(result["X"].dtype, np.dtype("float32"))
+        self.assertEqual(result["ids"].shape, (0,))
+        self.assertEqual(result["ids"].dtype.kind, "U")
+        self.assertEqual(result["y"].dtype.kind, "U")
+        self.assertEqual(result["feature_names"], feature_names())
+        self.assertEqual(result["failures"], data["failures"])
+
+    def test_load_rejects_invalid_array_shapes_dtypes_and_values(self):
+        invalid = (
+            ("X", np.zeros((2, 2), dtype=np.float64)),
+            ("X", np.zeros(4, dtype=np.float32)),
+            ("X", np.zeros((2, 3), dtype=np.float32)),
+            ("X", np.full((2, 2), np.nan, dtype=np.float32)),
+            ("X", np.full((2, 2), np.inf, dtype=np.float32)),
+            ("ids", np.array([["a", "b"]])),
+            ("ids", np.array(["a"])),
+            ("ids", np.array([1, 2])),
+            ("ids", np.array([b"a", b"b"])),
+            ("ids", np.array(["a", "b"], dtype=object)),
+            ("y", np.array(["rock"])),
+            ("y", np.array([1, 2])),
+            ("feature_names", np.array([["low", "high"]])),
+            ("feature_names", np.array(["low"])),
+            ("feature_names", np.array(["low", "high"], dtype=object)),
+        )
+        for key, value in invalid:
+            with self.subTest(key=key, shape=value.shape, dtype=value.dtype):
+                arrays = self.arrays.copy()
+                arrays[key] = value
+                np.savez_compressed(self.path, **arrays)
+                with self.assertRaises(ValueError):
+                    dataset_module.load_feature_dataset(self.path)
+                self.path.unlink()
+
+    def test_load_rejects_duplicate_or_blank_metadata(self):
+        for key, value in (
+            ("ids", ["same", "same"]), ("ids", [" ", "valid"]),
+            ("y", ["rock", ""]), ("feature_names", ["same", "same"]),
+            ("feature_names", ["low", " "]),
+        ):
+            with self.subTest(key=key, value=value):
+                arrays = self.arrays.copy()
+                arrays[key] = np.asarray(value)
+                np.savez_compressed(self.path, **arrays)
+                with self.assertRaises(ValueError):
+                    dataset_module.load_feature_dataset(self.path)
+
+    def test_load_rejects_invalid_failure_storage_and_records(self):
+        invalid = [np.array(["[]"]), np.asarray(b"[]"), np.asarray(1), np.asarray("{")]
+        for data in ({}, [1], [{"id": "bad", "path": "bad.wav"}], [{"id": 1, "path": "bad.wav", "error": "bad"}], [{"id": "bad", "path": None, "error": "bad"}]):
+            invalid.append(np.asarray(json.dumps(data)))
+        for value in invalid:
+            with self.subTest(value=repr(value)):
+                arrays = self.arrays.copy()
+                arrays["failures"] = value
+                np.savez_compressed(self.path, **arrays)
+                with self.assertRaises(ValueError):
+                    dataset_module.load_feature_dataset(self.path)
+
+    def test_load_rejects_nonfinite_numbers_in_nested_json(self):
+        for token in ("NaN", "Infinity", "-Infinity", "1e999"):
+            with self.subTest(token=token):
+                text = '[{"id":"bad","path":"bad.wav","error":"bad","extra":{"nested":[' + token + ']}}]'
+                arrays = self.arrays.copy()
+                arrays["failures"] = np.asarray(text)
+                np.savez_compressed(self.path, **arrays)
+                with self.assertRaises(ValueError):
+                    dataset_module.load_feature_dataset(self.path)
+
+    def test_load_rejects_missing_or_unknown_archive_members(self):
+        for key in self.arrays:
+            with self.subTest(missing=key):
+                arrays = self.arrays.copy()
+                del arrays[key]
+                np.savez_compressed(self.path, **arrays)
+                with self.assertRaises(ValueError):
+                    dataset_module.load_feature_dataset(self.path)
+                self.path.unlink()
+        np.savez_compressed(self.path, **self.arrays, unexpected=np.array([{}], dtype=object))
+        with self.assertRaises(ValueError):
+            dataset_module.load_feature_dataset(self.path)
+
+    def test_load_rejects_corrupt_archives_and_wrong_file_types(self):
+        for kind in ("garbage", "truncated", "renamed_npy", "raw_members"):
+            with self.subTest(kind=kind):
+                if kind == "garbage":
+                    self.path.write_bytes(b"not an archive")
+                elif kind == "truncated":
+                    np.savez_compressed(self.path, **self.arrays)
+                    self.path.write_bytes(self.path.read_bytes()[:20])
+                elif kind == "renamed_npy":
+                    with self.path.open("wb") as file:
+                        np.save(file, np.zeros(2, dtype=np.float32))
+                else:
+                    with ZipFile(self.path, "w") as archive:
+                        for key in self.arrays:
+                            archive.writestr(key + ".npy", b"not a numpy array")
+                original_bytes = self.path.read_bytes()
+                with self.assertRaises(ValueError) as context:
+                    dataset_module.load_feature_dataset(self.path)
+                self.assertIn(self.path.name, str(context.exception))
+                self.assertEqual(self.path.read_bytes(), original_bytes)
+                self.path.unlink()
+
+    def test_load_reports_missing_files_and_invalid_suffixes(self):
+        with self.assertRaises(FileNotFoundError) as context:
+            dataset_module.load_feature_dataset(self.path)
+        self.assertIn(self.path.name, str(context.exception))
+        for name in ("cache", "cache.csv"):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.write_bytes(b"not an archive")
+                with self.assertRaisesRegex(ValueError, "npz"):
+                    dataset_module.load_feature_dataset(path)
+
+    def test_load_preserves_filesystem_errors_for_directory_paths(self):
+        directory = self.root / "directory.npz"
+        directory.mkdir()
+        with self.assertRaises(OSError) as context:
+            dataset_module.load_feature_dataset(directory)
+        self.assertNotIsInstance(context.exception, FileNotFoundError)
+        self.assertTrue(directory.is_dir())
