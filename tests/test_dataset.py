@@ -1,15 +1,18 @@
 """Test feature/ID/label alignment with real audio files and failed tracks."""
 
+import copy
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 from pandas.testing import assert_frame_equal
 import soundfile as sf
 
+from genre import dataset as dataset_module
 from genre.dataset import build_feature_dataset
 from genre.features import feature_names
 
@@ -141,3 +144,150 @@ class FeatureDatasetTests(unittest.TestCase):
         full = build_feature_dataset(frame, duration=None)
         rms = feature_names().index("rms_mean")
         self.assertGreater(full["X"][0, rms], short["X"][0, rms] + 0.15)
+
+
+class FeatureDatasetSaveTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.root = Path(self.temp_dir.name)
+        self.path = self.root / "features.npz"
+        self.path.write_bytes(b"existing-cache")
+        self.dataset = {
+            "X": np.arange(136, dtype=np.float32).reshape(2, 68) / 100,
+            "ids": np.array(["0002", "0001"]),
+            "y": np.array(["재즈", "rock"]),
+            "feature_names": feature_names(),
+            "failures": [{"id": "bad", "path": "missing.wav", "error": "파일 없음"}],
+        }
+
+    def test_saves_complete_archive_without_pickle_and_supports_overwrite(self):
+        path = self.root / "nested" / "cache.NPZ"
+        original = copy.deepcopy(self.dataset)
+        result = dataset_module.save_feature_dataset(self.dataset, str(path))
+        self.assertEqual(result, path.resolve())
+        with np.load(path, allow_pickle=False) as stored:
+            np.testing.assert_array_equal(stored["X"], original["X"])
+            self.assertEqual(stored["X"].dtype, np.dtype("float32"))
+            np.testing.assert_array_equal(stored["ids"], ["0002", "0001"])
+            np.testing.assert_array_equal(stored["y"], ["재즈", "rock"])
+            self.assertEqual(stored["feature_names"].tolist(), feature_names())
+            self.assertEqual(stored["failures"].shape, ())
+            self.assertEqual(json.loads(stored["failures"].item()), original["failures"])
+        np.testing.assert_array_equal(self.dataset["X"], original["X"])
+        np.testing.assert_array_equal(self.dataset["ids"], original["ids"])
+        self.assertEqual(self.dataset["failures"], original["failures"])
+        changed = copy.deepcopy(self.dataset)
+        changed["X"][0, 0] = 99
+        dataset_module.save_feature_dataset(changed, path)
+        with np.load(path, allow_pickle=False) as stored:
+            self.assertEqual(stored["X"][0, 0], 99)
+        self.assertEqual(set(path.parent.iterdir()), {path})
+
+    def test_saves_empty_success_arrays_with_failure_records(self):
+        data = copy.deepcopy(self.dataset)
+        data["X"] = np.empty((0, 68), dtype=np.float32)
+        data["ids"] = np.array([], dtype=str)
+        data["y"] = np.array([], dtype=str)
+        dataset_module.save_feature_dataset(data, self.path)
+        with np.load(self.path, allow_pickle=False) as stored:
+            self.assertEqual(stored["X"].shape, (0, 68))
+            self.assertEqual(stored["X"].dtype, np.dtype("float32"))
+            self.assertEqual(stored["ids"].shape, (0,))
+            self.assertEqual(stored["ids"].dtype.kind, "U")
+            self.assertEqual(stored["y"].dtype.kind, "U")
+            self.assertEqual(len(stored["feature_names"]), 68)
+            self.assertEqual(json.loads(stored["failures"].item()), data["failures"])
+
+    def test_missing_fields_do_not_modify_existing_file(self):
+        for key in self.dataset:
+            with self.subTest(key=key):
+                data = copy.deepcopy(self.dataset)
+                del data[key]
+                with self.assertRaises(ValueError):
+                    dataset_module.save_feature_dataset(data, self.path)
+                self.assertEqual(self.path.read_bytes(), b"existing-cache")
+        with self.assertRaises(TypeError):
+            dataset_module.save_feature_dataset(None, self.path)
+
+    def test_invalid_array_shapes_dtypes_and_values_are_rejected(self):
+        invalid = [
+            ("X", np.zeros(68, dtype=np.float32)),
+            ("X", np.zeros((2, 67), dtype=np.float32)),
+            ("X", np.zeros((1, 68), dtype=np.float32)),
+            ("X", np.zeros((2, 68), dtype=np.float64)),
+            ("X", np.full((2, 68), np.nan, dtype=np.float32)),
+            ("X", np.full((2, 68), np.inf, dtype=np.float32)),
+            ("ids", np.array([1, 2])),
+            ("ids", np.array(["a", "b"], dtype=object)),
+            ("ids", np.array([["a", "b"]])),
+            ("y", np.array(["rock"])),
+            ("y", np.array(["rock", "jazz"], dtype=object)),
+        ]
+        for key, value in invalid:
+            with self.subTest(key=key, shape=value.shape, dtype=value.dtype):
+                data = copy.deepcopy(self.dataset)
+                data[key] = value
+                with self.assertRaises(ValueError):
+                    dataset_module.save_feature_dataset(data, self.path)
+                self.assertEqual(self.path.read_bytes(), b"existing-cache")
+
+    def test_invalid_identifiers_and_feature_names_are_rejected(self):
+        invalid = [
+            ("ids", np.array(["same", "same"])),
+            ("ids", np.array([" ", "valid"])),
+            ("y", np.array(["rock", ""])),
+            ("feature_names", ["same"] * 68),
+            ("feature_names", list(range(68))),
+            ("feature_names", feature_names()[:-1]),
+            ("ids", ["0002", 1]),
+            ("y", ["rock", 1]),
+            ("feature_names", [123] + feature_names()[1:]),
+        ]
+        for key, value in invalid:
+            with self.subTest(key=key):
+                data = copy.deepcopy(self.dataset)
+                data[key] = value
+                with self.assertRaises(ValueError):
+                    dataset_module.save_feature_dataset(data, self.path)
+                self.assertEqual(self.path.read_bytes(), b"existing-cache")
+
+    def test_invalid_failure_records_are_rejected_before_writing(self):
+        invalid = (
+            {}, ["bad"], [{"id": "x", "path": "x.wav"}],
+            [{"id": 1, "path": "x.wav", "error": "bad"}],
+            [{"id": "x", "path": Path("x.wav"), "error": "bad"}],
+            [{"id": "x", "path": "x.wav", "error": None}],
+            [{"id": "x", "path": "x.wav", "error": "bad", "detail": object()}],
+        )
+        for failures in invalid:
+            with self.subTest(failures=repr(failures)):
+                data = copy.deepcopy(self.dataset)
+                data["failures"] = failures
+                with self.assertRaises(ValueError):
+                    dataset_module.save_feature_dataset(data, self.path)
+                self.assertEqual(self.path.read_bytes(), b"existing-cache")
+
+    def test_invalid_suffix_is_rejected_without_creating_directories(self):
+        for filename in ("features", "features.csv"):
+            with self.subTest(filename=filename):
+                path = self.root / "uncreated" / filename
+                with self.assertRaisesRegex(ValueError, "npz"):
+                    dataset_module.save_feature_dataset(self.dataset, path)
+                self.assertFalse(path.parent.exists())
+
+    def test_write_and_replace_failures_preserve_existing_file_and_cleanup(self):
+        def partial_write(file, **arrays):
+            file.write(b"partial-data")
+            raise OSError("disk full")
+
+        for target, effect in (
+            ("genre.dataset.np.savez_compressed", partial_write),
+            ("genre.dataset.os.replace", PermissionError("replace denied")),
+        ):
+            with self.subTest(target=target):
+                with patch(target, side_effect=effect):
+                    with self.assertRaises(OSError):
+                        dataset_module.save_feature_dataset(self.dataset, self.path)
+                self.assertEqual(self.path.read_bytes(), b"existing-cache")
+                self.assertEqual(set(self.root.iterdir()), {self.path})

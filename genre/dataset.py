@@ -1,5 +1,8 @@
 """Build aligned feature datasets from labelled audio metadata."""
 
+import json
+import os
+import tempfile
 from math import isfinite
 from numbers import Real
 from pathlib import Path
@@ -57,3 +60,69 @@ def build_feature_dataset(df: pd.DataFrame, duration: float | None = 10.0) -> di
         "feature_names": names,
         "failures": failures,
     }
+
+
+def save_feature_dataset(dataset: dict, path: str | Path) -> Path:
+    """Save a validated dataset to one compressed .npz file and return its path.
+
+    Store Unicode metadata and scalar JSON failures without object arrays.
+    Validate before touching the destination, create missing parents, and
+    replace an existing file only after the temporary archive is complete.
+    The .npz suffix is case-insensitive. Input data is not modified.
+    """
+    if not isinstance(dataset, dict):
+        raise TypeError("dataset must be a dictionary.")
+    required = {"X", "ids", "y", "feature_names", "failures"}
+    if not required.issubset(dataset):
+        raise ValueError("dataset must include X, ids, y, feature_names, and failures.")
+    matrix = np.asarray(dataset["X"])
+    ids = np.asarray(dataset["ids"])
+    labels = np.asarray(dataset["y"])
+    names = np.asarray(dataset["feature_names"])
+    if matrix.ndim != 2 or matrix.dtype != np.float32 or not np.isfinite(matrix).all():
+        raise ValueError("X must be a finite float32 matrix.")
+    for key, values in (("ids", ids), ("y", labels), ("feature_names", names)):
+        if (
+            values.ndim != 1 or values.dtype.kind != "U"
+            or any(not isinstance(value, str) for value in dataset[key])
+        ):
+            raise ValueError(f"{key} must be a one-dimensional Unicode string array.")
+        if any(not value.strip() for value in values):
+            raise ValueError(f"{key} must not contain blank strings.")
+    if names.size == 0 or matrix.shape != (ids.size, names.size) or labels.size != ids.size:
+        raise ValueError("Feature width and ID/label row counts must match the metadata.")
+    if np.unique(ids).size != ids.size or np.unique(names).size != names.size:
+        raise ValueError("ids and feature_names must contain unique values.")
+    failures = dataset["failures"]
+    if not isinstance(failures, list):
+        raise ValueError("failures must be a list of id/path/error dictionaries.")
+    for item in failures:
+        if not isinstance(item, dict) or not {"id", "path", "error"}.issubset(item):
+            raise ValueError("Each failure must contain id, path, and error.")
+        if any(not isinstance(item[key], str) for key in ("id", "path", "error")):
+            raise ValueError("Failure id, path, and error values must be strings.")
+    try:
+        failures_json = json.dumps(failures, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as error:
+        raise ValueError("failures must be JSON serializable.") from error
+
+    destination = Path(path).expanduser().resolve()
+    if destination.suffix.lower() != ".npz":
+        raise ValueError("path must have a .npz suffix.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w+b", dir=destination.parent, prefix=".feature-dataset-",
+            suffix=".tmp", delete=False,
+        ) as file:
+            temporary_path = Path(file.name)
+            np.savez_compressed(
+                file, X=matrix, ids=ids, y=labels, feature_names=names,
+                failures=np.asarray(failures_json),
+            )
+        os.replace(temporary_path, destination)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    return destination
