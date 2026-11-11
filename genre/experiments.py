@@ -1,6 +1,7 @@
 """Train/test splitting and evaluation for genre classification."""
 
 import numpy as np
+from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
 from sklearn.model_selection import train_test_split
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import Pipeline, make_pipeline
@@ -42,3 +43,38 @@ def split_ids(
 def build_naive_bayes() -> Pipeline:
     """Return a fresh pipeline that scales features before Gaussian Naive Bayes."""
     return make_pipeline(StandardScaler(), GaussianNB())
+
+
+def evaluate_predictions(y_true, y_pred, classes) -> dict:
+    """Score aligned labels using the given class order for both matrix axes.
+
+    Classes absent from both inputs contribute zero to the macro F1 average.
+    """
+    actual = np.asarray(y_true)
+    predictions = np.asarray(y_pred)
+    classes = np.asarray(classes)
+
+    if actual.ndim != 1 or predictions.ndim != 1:
+        raise ValueError("y_true and y_pred must be one-dimensional label sequences")
+    if actual.size == 0 or actual.size != predictions.size:
+        raise ValueError("y_true and y_pred must have the same nonzero length")
+    if classes.ndim != 1 or classes.size == 0:
+        raise ValueError("classes must be a nonempty one-dimensional sequence")
+
+    class_set = set(classes.tolist())
+    if len(class_set) != classes.size:
+        raise ValueError("classes must contain unique labels")
+
+    observed = set(actual.tolist()) | set(predictions.tolist())
+    unknown = observed - class_set
+    if unknown:
+        raise ValueError(f"Labels absent from classes: {sorted(unknown, key=repr)}")
+
+    return {
+        "accuracy": float(accuracy_score(actual, predictions)),
+        "macro_f1": float(
+            f1_score(actual, predictions, labels=classes, average="macro", zero_division=0)
+        ),
+        "confusion_matrix": confusion_matrix(actual, predictions, labels=classes),
+        "predictions": predictions.copy(),
+    }

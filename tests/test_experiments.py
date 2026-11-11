@@ -7,7 +7,7 @@ from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from genre.experiments import build_naive_bayes, split_ids
+from genre.experiments import build_naive_bayes, evaluate_predictions, split_ids
 
 
 class SplitIdsTests(unittest.TestCase):
@@ -102,3 +102,41 @@ class BuildNaiveBayesTests(unittest.TestCase):
         scaler = model.steps[0][1]
         np.testing.assert_allclose(scaler.mean_, train.mean(axis=0))
         self.assertEqual(scaler.n_samples_seen_, len(train))
+
+
+class EvaluatePredictionsTests(unittest.TestCase):
+    def test_returns_metrics_in_declared_class_order(self):
+        actual = ["jazz", "rock", "rock", "jazz"]
+        predicted = ["jazz", "rock", "jazz", "jazz"]
+        classes = ["rock", "jazz", "pop"]
+
+        result = evaluate_predictions(actual, predicted, classes)
+
+        self.assertEqual(
+            set(result), {"accuracy", "macro_f1", "confusion_matrix", "predictions"}
+        )
+        self.assertAlmostEqual(result["accuracy"], 0.75)
+        self.assertAlmostEqual(result["macro_f1"], 22 / 45)
+        np.testing.assert_array_equal(
+            result["confusion_matrix"], [[1, 1, 0], [0, 2, 0], [0, 0, 0]]
+        )
+        self.assertEqual(result["confusion_matrix"].sum(), len(actual))
+        np.testing.assert_array_equal(result["predictions"], predicted)
+
+    def test_rejects_unknown_genres_in_actual_or_predicted_labels(self):
+        for actual, predicted in [(["pop"], ["rock"]), (["rock"], ["pop"])]:
+            with self.subTest(actual=actual, predicted=predicted):
+                with self.assertRaisesRegex(ValueError, "classes.*pop"):
+                    evaluate_predictions(actual, predicted, ["jazz", "rock"])
+
+    def test_requires_nonempty_unique_class_sequence(self):
+        for classes in ([], ["rock", "rock"], "rock"):
+            with self.subTest(classes=classes):
+                with self.assertRaisesRegex(ValueError, "classes"):
+                    evaluate_predictions(["rock"], ["rock"], classes)
+
+    def test_requires_nonempty_aligned_one_dimensional_labels(self):
+        for actual, predicted in [([], []), (["rock"], []), ([["rock"]], ["rock"])]:
+            with self.subTest(actual=actual, predicted=predicted):
+                with self.assertRaisesRegex(ValueError, "y_true and y_pred"):
+                    evaluate_predictions(actual, predicted, ["rock"])
