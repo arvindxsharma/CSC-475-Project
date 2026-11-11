@@ -2,6 +2,9 @@
 
 import numpy as np
 from sklearn.model_selection import train_test_split
+from sklearn.naive_bayes import GaussianNB
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 
 def split_ids(
@@ -33,3 +36,9 @@ def split_ids(
         )
 
     return train_indices, test_indices
+
+
+
+def build_naive_bayes() -> Pipeline:
+    """Return a fresh pipeline that scales features before Gaussian Naive Bayes."""
+    return make_pipeline(StandardScaler(), GaussianNB())

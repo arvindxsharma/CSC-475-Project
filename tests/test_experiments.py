@@ -3,8 +3,11 @@
 import unittest
 
 import numpy as np
+from sklearn.naive_bayes import GaussianNB
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 
-from genre.experiments import split_ids
+from genre.experiments import build_naive_bayes, split_ids
 
 
 class SplitIdsTests(unittest.TestCase):
@@ -67,3 +70,35 @@ class SplitIdsTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "test: .*jazz"):
             split_ids(labels, test_size=0.2)
+
+
+
+class BuildNaiveBayesTests(unittest.TestCase):
+    def test_creates_fresh_unfitted_pipeline(self):
+        first = build_naive_bayes()
+        second = build_naive_bayes()
+
+        self.assertIsInstance(first, Pipeline)
+        self.assertIsInstance(second, Pipeline)
+        first_scaler, first_classifier = [step for _, step in first.steps]
+        second_scaler, second_classifier = [step for _, step in second.steps]
+        self.assertIsInstance(first_scaler, StandardScaler)
+        self.assertIsInstance(first_classifier, GaussianNB)
+        self.assertIsNot(first_scaler, second_scaler)
+        self.assertIsNot(first_classifier, second_classifier)
+        self.assertFalse(hasattr(second_scaler, "mean_"))
+        self.assertFalse(hasattr(second_classifier, "classes_"))
+
+    def test_predict_preserves_training_only_scaler_statistics(self):
+        model = build_naive_bayes()
+        train = np.array([[0.0, 100.0], [2.0, 102.0], [8.0, 108.0], [10.0, 110.0]])
+        labels = ["jazz", "jazz", "rock", "rock"]
+        test = np.array([[-5.0, 95.0], [30.0, 130.0]])
+
+        model.fit(train, labels)
+        predictions = model.predict(test)
+
+        np.testing.assert_array_equal(predictions, ["jazz", "rock"])
+        scaler = model.steps[0][1]
+        np.testing.assert_allclose(scaler.mean_, train.mean(axis=0))
+        self.assertEqual(scaler.n_samples_seen_, len(train))
