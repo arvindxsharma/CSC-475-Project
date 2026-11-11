@@ -3,13 +3,18 @@
 import unittest
 
 import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import GaussianNB
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
 
 from genre.experiments import (
     build_naive_bayes,
     evaluate_predictions,
+    get_classifiers,
     run_naive_bayes,
     split_ids,
 )
@@ -164,3 +169,44 @@ class RunNaiveBayesTests(unittest.TestCase):
         self.assertAlmostEqual(result["macro_f1"], 2 / 3)
         np.testing.assert_array_equal(result["predictions"], ["jazz", "rock", "jazz"])
         np.testing.assert_array_equal(result["confusion_matrix"], [[1, 1], [0, 1]])
+
+
+class GetClassifiersTests(unittest.TestCase):
+    def test_returns_five_configured_pipelines_in_comparison_order(self):
+        expected = {
+            "Naive Bayes": (GaussianNB, {}),
+            "Logistic Regression": (LogisticRegression, {"max_iter": 2000}),
+            "k-NN (k=5)": (KNeighborsClassifier, {"n_neighbors": 5}),
+            "SVM (RBF)": (SVC, {"kernel": "rbf"}),
+            "Random Forest": (
+                RandomForestClassifier, {"n_estimators": 200, "random_state": 23}
+            ),
+        }
+
+        models = get_classifiers(seed=23)
+
+        self.assertEqual(list(models), list(expected))
+        for name, (estimator_type, parameters) in expected.items():
+            with self.subTest(model=name):
+                model = models[name]
+                self.assertIsInstance(model, Pipeline)
+                (_, scaler), (_, estimator) = model.steps
+                self.assertIsInstance(scaler, StandardScaler)
+                self.assertIsInstance(estimator, estimator_type)
+                for parameter, value in parameters.items():
+                    self.assertEqual(estimator.get_params()[parameter], value)
+
+    def test_models_fit_and_predict_without_sharing_fitted_state(self):
+        models = get_classifiers()
+        fresh_models = get_classifiers()
+        train = np.array([[-10.0], [-9.0], [-8.0], [-7.0], [7.0], [8.0], [9.0], [10.0]])
+        labels = ["jazz"] * 4 + ["rock"] * 4
+        test = np.array([[-8.5], [8.5]])
+
+        for name, model in models.items():
+            with self.subTest(model=name):
+                self.assertFalse(hasattr(model.steps[0][1], "mean_"))
+                model.fit(train, labels)
+                np.testing.assert_array_equal(model.predict(test), ["jazz", "rock"])
+                self.assertFalse(hasattr(fresh_models[name].steps[0][1], "mean_"))
+                self.assertFalse(hasattr(fresh_models[name].steps[1][1], "classes_"))

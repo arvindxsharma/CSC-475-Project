@@ -1,11 +1,15 @@
 """Train/test splitting and evaluation for genre classification."""
 
 import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
 from sklearn.model_selection import train_test_split
 from sklearn.naive_bayes import GaussianNB
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
 
 
 def split_ids(
@@ -85,3 +89,19 @@ def run_naive_bayes(Xtr, ytr, Xte, yte, classes) -> dict:
     model = build_naive_bayes()
     model.fit(Xtr, ytr)
     return evaluate_predictions(yte, model.predict(Xte), classes)
+
+
+def get_classifiers(seed: int = 0) -> dict[str, Pipeline]:
+    """Return fresh classifier pipelines in their comparison order."""
+    return {
+        "Naive Bayes": build_naive_bayes(),
+        "Logistic Regression": make_pipeline(
+            StandardScaler(), LogisticRegression(max_iter=2000)
+        ),
+        "k-NN (k=5)": make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=5)),
+        "SVM (RBF)": make_pipeline(StandardScaler(), SVC(kernel="rbf", random_state=seed)),
+        "Random Forest": make_pipeline(
+            StandardScaler(),
+            RandomForestClassifier(n_estimators=200, random_state=seed, n_jobs=-1),
+        ),
+    }
