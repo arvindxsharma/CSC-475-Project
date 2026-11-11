@@ -78,3 +78,10 @@ def evaluate_predictions(y_true, y_pred, classes) -> dict:
         "confusion_matrix": confusion_matrix(actual, predictions, labels=classes),
         "predictions": predictions.copy(),
     }
+
+
+def run_naive_bayes(Xtr, ytr, Xte, yte, classes) -> dict:
+    """Fit the genre baseline on training tracks and score held-out tracks."""
+    model = build_naive_bayes()
+    model.fit(Xtr, ytr)
+    return evaluate_predictions(yte, model.predict(Xte), classes)

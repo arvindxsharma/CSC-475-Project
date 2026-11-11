@@ -7,7 +7,12 @@ from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from genre.experiments import build_naive_bayes, evaluate_predictions, split_ids
+from genre.experiments import (
+    build_naive_bayes,
+    evaluate_predictions,
+    run_naive_bayes,
+    split_ids,
+)
 
 
 class SplitIdsTests(unittest.TestCase):
@@ -140,3 +145,22 @@ class EvaluatePredictionsTests(unittest.TestCase):
             with self.subTest(actual=actual, predicted=predicted):
                 with self.assertRaisesRegex(ValueError, "y_true and y_pred"):
                     evaluate_predictions(actual, predicted, ["rock"])
+
+
+class RunNaiveBayesTests(unittest.TestCase):
+    def test_fits_training_data_and_scores_held_out_tracks(self):
+        train = np.array([[0.0, 100.0], [2.0, 102.0], [8.0, 108.0], [10.0, 110.0]])
+        train_labels = ["jazz", "jazz", "rock", "rock"]
+        test = np.array([[1.0, 101.0], [9.0, 109.0], [1.5, 101.5]])
+        test_labels = ["jazz", "rock", "rock"]
+        classes = ["rock", "jazz"]
+
+        result = run_naive_bayes(train, train_labels, test, test_labels, classes)
+
+        self.assertEqual(
+            set(result), {"accuracy", "macro_f1", "confusion_matrix", "predictions"}
+        )
+        self.assertAlmostEqual(result["accuracy"], 2 / 3)
+        self.assertAlmostEqual(result["macro_f1"], 2 / 3)
+        np.testing.assert_array_equal(result["predictions"], ["jazz", "rock", "jazz"])
+        np.testing.assert_array_equal(result["confusion_matrix"], [[1, 1], [0, 1]])
