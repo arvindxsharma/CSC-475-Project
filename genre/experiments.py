@@ -1,6 +1,7 @@
 """Train/test splitting and evaluation for genre classification."""
 
 import numpy as np
+import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
@@ -105,3 +106,30 @@ def get_classifiers(seed: int = 0) -> dict[str, Pipeline]:
             RandomForestClassifier(n_estimators=200, random_state=seed, n_jobs=-1),
         ),
     }
+
+
+def compare_classifiers(
+    Xtr, ytr, Xte, yte, classes, seed: int = 0
+) -> tuple[pd.DataFrame, dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """Fit each model on the shared split and return metrics, matrices, and predictions."""
+    rows = []
+    confusion_matrices = {}
+    predictions = {}
+
+    for name, model in get_classifiers(seed).items():
+        try:
+            model.fit(Xtr, ytr)
+            predicted = model.predict(Xte)
+        except ValueError as exc:
+            raise ValueError(f"{name} failed on the shared split: {exc}") from exc
+
+        result = evaluate_predictions(yte, predicted, classes)
+        rows.append({
+            "classifier": name,
+            "accuracy": result["accuracy"],
+            "macro_f1": result["macro_f1"],
+        })
+        confusion_matrices[name] = result["confusion_matrix"]
+        predictions[name] = result["predictions"]
+
+    return pd.DataFrame(rows), confusion_matrices, predictions

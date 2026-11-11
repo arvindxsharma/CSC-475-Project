@@ -3,6 +3,7 @@
 import unittest
 
 import numpy as np
+import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import GaussianNB
@@ -13,6 +14,7 @@ from sklearn.svm import SVC
 
 from genre.experiments import (
     build_naive_bayes,
+    compare_classifiers,
     evaluate_predictions,
     get_classifiers,
     run_naive_bayes,
@@ -210,3 +212,42 @@ class GetClassifiersTests(unittest.TestCase):
                 np.testing.assert_array_equal(model.predict(test), ["jazz", "rock"])
                 self.assertFalse(hasattr(fresh_models[name].steps[0][1], "mean_"))
                 self.assertFalse(hasattr(fresh_models[name].steps[1][1], "classes_"))
+
+
+class CompareClassifiersTests(unittest.TestCase):
+    def test_compares_models_on_the_same_test_order_and_classes(self):
+        train = np.array([[-10.0], [-9.0], [-8.0], [-7.0], [7.0], [8.0], [9.0], [10.0]])
+        train_labels = ["jazz"] * 4 + ["rock"] * 4
+        test = np.array([[8.5], [-8.5], [-9.5], [9.5]])
+        test_labels = ["rock", "rock", "jazz", "rock"]
+        classes = ["rock", "jazz"]
+
+        metrics, matrices, predictions = compare_classifiers(
+            train, train_labels, test, test_labels, classes, seed=23
+        )
+
+        names = list(get_classifiers(seed=23))
+        expected = pd.DataFrame({
+            "classifier": names,
+            "accuracy": [0.75] * len(names),
+            "macro_f1": [11 / 15] * len(names),
+        })
+        pd.testing.assert_frame_equal(metrics, expected)
+        self.assertEqual(list(matrices), names)
+        self.assertEqual(list(predictions), names)
+        for name in names:
+            with self.subTest(model=name):
+                np.testing.assert_array_equal(matrices[name], [[2, 1], [0, 1]])
+                np.testing.assert_array_equal(
+                    predictions[name], ["rock", "jazz", "jazz", "rock"]
+                )
+
+    def test_reports_classifier_when_split_has_too_few_knn_training_tracks(self):
+        train = np.array([[-3.0], [-2.0], [2.0], [3.0]])
+        train_labels = ["jazz", "jazz", "rock", "rock"]
+        test = np.array([[-2.5], [2.5]])
+
+        with self.assertRaisesRegex(ValueError, r"k-NN.*n_neighbors"):
+            compare_classifiers(
+                train, train_labels, test, ["jazz", "rock"], ["rock", "jazz"]
+            )
