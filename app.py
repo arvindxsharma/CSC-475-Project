@@ -20,7 +20,7 @@ def render_dataset_panel() -> None:
         (default_root / folder).is_dir() for folder in ("audios", "audio", "clips")
     )
     use_precomputed = st.checkbox(
-        "MUSIC4ALL 데이터셋 분석결과 이용",
+        "Use precomputed Music4All features",
         value=not local_available,
         key="genre_use_precomputed",
         help="Use bundled audio features to train and compare models without audio files.",
