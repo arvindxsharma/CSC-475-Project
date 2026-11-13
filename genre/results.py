@@ -1,12 +1,17 @@
-"""Save reproducible genre classification results."""
+"""Save and load reproducible genre classification results."""
 
 from collections import Counter
+import csv
 import hashlib
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import BadZipFile
+from zlib import error as ZlibError
 
 import numpy as np
+from numpy.lib.npyio import NpzFile
 import pandas as pd
 
 from .plots import confusion_grid
@@ -133,3 +138,133 @@ def save_experiment_results(
             for filename in filenames:
                 (stage / filename).replace(destination / filename)
     return destination
+
+
+def load_experiment_results(out_dir: str | Path) -> dict:
+    """Restore metrics, model-keyed arrays, split metadata, and verified PNG bytes."""
+    directory = Path(out_dir).expanduser().resolve()
+    summary_path = directory / "summary.json"
+    csv_name = "classifier_comparison.csv"
+    archive_name = "confusion_matrices.npz"
+    image_name = "confusion_matrices.png"
+    artifact_names = (csv_name, archive_name, image_name)
+    metadata_keys = ("classifiers", "classes", "train_ids", "test_ids")
+
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        if (
+            not isinstance(summary, dict)
+            or type(summary.get("schema_version")) is not int
+            or summary["schema_version"] != 1
+        ):
+            raise ValueError("Unsupported experiment schema version.")
+        for key in metadata_keys:
+            values = summary.get(key)
+            if (
+                not isinstance(values, list) or not values
+                or any(not isinstance(value, str) or not value.strip() for value in values)
+                or len(set(values)) != len(values)
+            ):
+                raise ValueError(f"{key} must contain unique nonblank strings.")
+        if set(summary["train_ids"]).intersection(summary["test_ids"]):
+            raise ValueError("train_ids and test_ids must be disjoint.")
+        config = summary.get("config")
+        if not isinstance(config, dict):
+            raise ValueError("config must be a JSON object.")
+        json.dumps(config, allow_nan=False)
+
+        checksums = summary.get("sha256")
+        if (
+            not isinstance(checksums, dict) or set(checksums) != set(artifact_names)
+            or any(not isinstance(value, str) or len(value) != 64 for value in checksums.values())
+        ):
+            raise ValueError("Expected a SHA-256 checksum for each result file.")
+    except ValueError as exc:
+        raise ValueError(f"{summary_path}: {exc}") from exc
+
+    artifacts = {}
+    for name in artifact_names:
+        path = directory / name
+        contents = path.read_bytes()
+        if hashlib.sha256(contents).hexdigest() != checksums[name]:
+            raise ValueError(f"{path}: checksum mismatch. The export may have changed or be incomplete.")
+        artifacts[name] = contents
+
+    classifiers = summary["classifiers"]
+    classes = summary["classes"]
+    test_count = len(summary["test_ids"])
+
+    columns = ["classifier", "accuracy", "macro_f1"]
+    try:
+        with StringIO(artifacts[csv_name].decode("utf-8"), newline="") as stream:
+            reader = csv.reader(stream, strict=True)
+            if next(reader, None) != columns:
+                raise ValueError("Unexpected metrics columns.")
+            rows = [(name, float(accuracy), float(f1)) for name, accuracy, f1 in reader]
+        metrics = pd.DataFrame(rows, columns=columns)
+        if metrics["classifier"].tolist() != classifiers:
+            raise ValueError("Classifier order does not match summary.json.")
+        scores = metrics[columns[1:]].to_numpy(dtype=float)
+        if not np.isfinite(scores).all() or ((scores < 0) | (scores > 1)).any():
+            raise ValueError("Expected finite metric scores from 0 to 1.")
+    except (ValueError, csv.Error) as exc:
+        raise ValueError(f"{directory / csv_name}: {exc}") from exc
+
+    try:
+        with BytesIO(artifacts[archive_name]) as stream:
+            archive = np.load(stream, allow_pickle=False)
+            if not isinstance(archive, NpzFile):
+                raise ValueError("Expected an NPZ archive.")
+            with archive:
+                fields = {"classifiers", "classes", "confusion_matrices", "predictions"}
+                if len(archive.files) != len(fields) or set(archive.files) != fields:
+                    raise ValueError("Unexpected archive fields.")
+                for key in ("classifiers", "classes"):
+                    values = archive[key]
+                    if (
+                        not isinstance(values, np.ndarray) or values.dtype.kind != "U"
+                        or values.ndim != 1 or values.tolist() != summary[key]
+                    ):
+                        raise ValueError(f"{key} do not match summary.json.")
+                matrices = archive["confusion_matrices"]
+                predictions = archive["predictions"]
+
+        model_count = len(classifiers)
+        class_count = len(classes)
+        if (
+            not isinstance(matrices, np.ndarray)
+            or matrices.shape != (model_count, class_count, class_count)
+            or matrices.dtype.kind not in "iu"
+            or (matrices < 0).any() or (matrices > test_count).any()
+        ):
+            raise ValueError("Unexpected confusion matrix shape or counts.")
+        if (
+            not isinstance(predictions, np.ndarray)
+            or predictions.shape != (model_count, test_count)
+            or predictions.dtype.kind != "U" or not np.isin(predictions, classes).all()
+        ):
+            raise ValueError("Predictions must align with classifiers, classes, and test IDs.")
+        actual_counts = matrices.sum(axis=2)
+        if not (actual_counts == actual_counts[0]).all():
+            raise ValueError("Confusion matrices must agree on actual genre counts.")
+        for matrix, predicted in zip(matrices, predictions):
+            counts = Counter(predicted)
+            if not np.array_equal(matrix.sum(axis=0), [counts[label] for label in classes]):
+                raise ValueError("Confusion matrix counts do not match predictions.")
+    except (ValueError, BadZipFile, EOFError, ZlibError) as exc:
+        raise ValueError(f"{directory / archive_name}: {exc}") from exc
+
+    png = artifacts[image_name]
+    if not png.startswith(bytes.fromhex("89504e470d0a1a0a")):
+        raise ValueError(f"{directory / image_name}: expected a PNG image.")
+
+    return {
+        "metrics": metrics,
+        "cms": dict(zip(classifiers, matrices)),
+        "predictions": dict(zip(classifiers, predictions)),
+        "classes": classes,
+        "train_ids": summary["train_ids"],
+        "test_ids": summary["test_ids"],
+        "config": config,
+        "png_bytes": png,
+    }
