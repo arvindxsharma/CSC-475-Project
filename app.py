@@ -2,10 +2,11 @@
 
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 from genre.data import load_music4all
-from genre.dataset import build_feature_dataset
+from genre.dataset import build_feature_dataset, load_feature_dataset
 from genre.experiments import compare_classifiers, run_naive_bayes, split_ids
 from genre.plots import confusion_grid
 
@@ -13,22 +14,43 @@ from genre.plots import confusion_grid
 def render_dataset_panel() -> None:
     """Load a Music4All sample and keep later stages tied to its settings."""
     st.markdown("#### 1. Load dataset")
+    project = Path(__file__).resolve().parent
+    default_root = project / "dataset" / "Music4All"
+    local_available = (default_root / "id_genres.csv").is_file() and any(
+        (default_root / folder).is_dir() for folder in ("audios", "audio", "clips")
+    )
+    use_precomputed = st.checkbox(
+        "MUSIC4ALL 데이터셋 분석결과 이용",
+        value=not local_available,
+        key="genre_use_precomputed",
+        help="Use bundled audio features to train and compare models without audio files.",
+    )
     root = st.text_input(
         "Music4All folder",
-        value=str(Path(__file__).resolve().parent / "dataset" / "Music4All"),
+        value=str(default_root),
         help="Select a folder containing id_genres.csv and the extracted audio.",
         key="genre_root",
+        disabled=use_precomputed,
     ).strip()
     genre_column, limit_column, seed_column = st.columns(3)
-    top_k = genre_column.number_input("Top genres", min_value=1, value=3, key="genre_top_k")
+    top_k = genre_column.number_input(
+        "Top genres", min_value=1, value=3, key="genre_top_k", disabled=use_precomputed
+    )
     per_genre_limit = limit_column.number_input(
-        "Tracks per genre (max)", min_value=1, value=20, key="genre_per_genre_limit"
+        "Tracks per genre (max)", min_value=1, value=20, key="genre_per_genre_limit",
+        disabled=use_precomputed,
     )
     seed = seed_column.number_input(
-        "Sampling seed", min_value=0, max_value=2**32 - 1, value=0, key="genre_seed"
+        "Sampling seed", min_value=0, max_value=2**32 - 1, value=0, key="genre_seed",
+        disabled=use_precomputed,
     )
-    config = {"root": root, "top_k": top_k, "per_genre_limit": per_genre_limit, "seed": seed}
-    load_requested = st.button("Load dataset", key="genre_load_dataset", disabled=not root)
+    if use_precomputed:
+        config = {"precomputed": True, "seed": 0}
+    else:
+        config = {"root": root, "top_k": top_k, "per_genre_limit": per_genre_limit, "seed": seed}
+    load_requested = st.button(
+        "Load dataset", key="genre_load_dataset", disabled=not (root or use_precomputed)
+    )
 
     if load_requested or st.session_state.get("genre_dataset_config") != config:
         for key in (
@@ -36,6 +58,27 @@ def render_dataset_panel() -> None:
             "genre_baseline", "genre_comparison",
         ):
             st.session_state.pop(key, None)
+
+    if use_precomputed:
+        if load_requested:
+            try:
+                data = load_feature_dataset(project / "genre" / "music4all_features.npz")
+                if not data["X"].shape[0]:
+                    raise ValueError("The bundled feature dataset is empty.")
+            except (OSError, ValueError) as exc:
+                st.error(f"Could not load precomputed Music4All features. {exc}")
+                return
+            st.session_state["genre_features"] = {"duration": 10.0, "data": data}
+            st.session_state["genre_dataset_config"] = config
+
+        features = st.session_state.get("genre_features")
+        if features is not None:
+            data = features["data"]
+            track_count, feature_count = data["X"].shape
+            counts = pd.Series(data["y"]).value_counts().rename_axis("genre").reset_index(name="tracks")
+            st.caption(f"{track_count:,} tracks, {feature_count} features per track, up to 10 seconds each")
+            st.dataframe(counts, hide_index=True)
+        return
 
     if load_requested:
         try:
@@ -214,6 +257,7 @@ with composer_tab:
 with genre_tab:
     st.subheader("Music4All genre classification")
     render_dataset_panel()
-    render_feature_panel()
+    if not st.session_state["genre_use_precomputed"]:
+        render_feature_panel()
     render_baseline_panel()
     render_comparison_panel()

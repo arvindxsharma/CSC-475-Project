@@ -28,6 +28,8 @@ class GenrePanelTests(unittest.TestCase):
         for track_id in ("001", "002", "003", "005"):
             (audio / f"{track_id}.mp3").touch()
         self.app = AppTest.from_file(str(APP), default_timeout=20).run()
+        if self.app.checkbox(key="genre_use_precomputed").value:
+            self.app.checkbox(key="genre_use_precomputed").uncheck().run()
 
     def load_fixture(self):
         self.app.text_input(key="genre_root").set_value(str(self.root))
@@ -327,3 +329,56 @@ class GenrePanelTests(unittest.TestCase):
         self.assertNotIn("genre_comparison", self.app.session_state)
         self.assertEqual(len(self.app.dataframe), 1)
         self.assertFalse(self.app.get("image") or self.app.get("imgs"))
+
+
+    def test_precomputed_music4all_runs_all_models_without_local_audio(self):
+        missing = self.root / "not-installed"
+        self.app.text_input(key="genre_root").set_value(str(missing)).run()
+        self.app.checkbox(key="genre_use_precomputed").check().run()
+        self.assertTrue(self.app.text_input(key="genre_root").disabled)
+        self.assertFalse(self.app.button(key="genre_load_dataset").disabled)
+        self.assertTrue(self.app.button(key="genre_run_baseline").disabled)
+
+        with (
+            patch("genre.data.load_music4all", side_effect=AssertionError("Read raw dataset")),
+            patch("genre.dataset.build_feature_dataset", side_effect=AssertionError("Read audio")),
+        ):
+            self.app.button(key="genre_load_dataset").click().run()
+            self.assertFalse(self.app.exception)
+            self.assertFalse(self.app.error)
+            self.assertFalse(self.app.button(key="genre_run_baseline").disabled)
+            self.assertEqual(
+                self.app.dataframe[0].value.set_index("genre")["tracks"].to_dict(),
+                {"electronic": 20, "pop": 20, "rock": 20},
+            )
+            features = self.app.session_state["genre_features"]
+            self.assertEqual(features["data"]["X"].shape, (60, 68))
+            self.assertEqual(features["duration"], 10.0)
+            self.assertNotIn("genre_dataset", self.app.session_state)
+
+            self.app.button(key="genre_run_baseline").click().run()
+            self.app.button(key="genre_run_comparison").click().run()
+            self.assertFalse(self.app.exception)
+            self.assertFalse(self.app.error)
+            baseline = self.app.session_state["genre_baseline"]
+            self.assertEqual(len(baseline["train_indices"]), 45)
+            self.assertEqual(len(baseline["test_indices"]), 15)
+            self.assertEqual(len(self.app.dataframe[1].value), 5)
+
+        self.app.checkbox(key="genre_use_precomputed").uncheck().run()
+        self.assertTrue(self.app.button(key="genre_run_baseline").disabled)
+        for key in ("genre_features", "genre_baseline", "genre_comparison"):
+            self.assertNotIn(key, self.app.session_state)
+
+    def test_precomputed_load_failure_clears_previous_results(self):
+        self.app.checkbox(key="genre_use_precomputed").check().run()
+        self.app.button(key="genre_load_dataset").click().run()
+        self.assertIn("genre_features", self.app.session_state)
+
+        with patch("genre.dataset.load_feature_dataset", side_effect=ValueError("Invalid archive")):
+            self.app.button(key="genre_load_dataset").click().run()
+
+        self.assertFalse(self.app.exception)
+        self.assertIn("Invalid archive", self.app.error[0].value)
+        self.assertTrue(self.app.button(key="genre_run_baseline").disabled)
+        self.assertNotIn("genre_features", self.app.session_state)
