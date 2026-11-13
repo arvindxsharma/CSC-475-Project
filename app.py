@@ -6,7 +6,8 @@ import streamlit as st
 
 from genre.data import load_music4all
 from genre.dataset import build_feature_dataset
-from genre.experiments import run_naive_bayes, split_ids
+from genre.experiments import compare_classifiers, run_naive_bayes, split_ids
+from genre.plots import confusion_grid
 
 
 def render_dataset_panel() -> None:
@@ -151,6 +152,57 @@ def render_baseline_panel() -> None:
         macro_f1.metric("Macro F1", f"{result['macro_f1']:.3f}")
 
 
+def render_comparison_panel() -> None:
+    """Compare classifiers on the baseline split and show their results."""
+    st.markdown("#### 4. Compare classifiers")
+    features = st.session_state.get("genre_features")
+    baseline = st.session_state.get("genre_baseline")
+    ready = features is not None and baseline is not None
+    run_requested = st.button(
+        "Compare five classifiers", key="genre_run_comparison", disabled=not ready
+    )
+    if not ready:
+        st.caption("Run Naive Bayes to set the train and test split for comparison.")
+        return
+
+    classes = baseline["classes"]
+    if run_requested:
+        st.session_state.pop("genre_comparison", None)
+        data = features["data"]
+        X, y = data["X"], data["y"]
+        train = baseline["train_indices"]
+        test = baseline["test_indices"]
+        try:
+            with st.spinner("Training and evaluating five classifiers..."):
+                metrics, cms, predictions = compare_classifiers(
+                    X[train], y[train], X[test], y[test], classes, seed=baseline["seed"]
+                )
+        except ValueError as exc:
+            st.error(
+                f"Could not compare classifiers. {exc} "
+                "Increase tracks per genre if the training set is too small."
+            )
+            return
+        st.session_state["genre_comparison"] = {
+            "metrics": metrics,
+            "cms": cms,
+            "predictions": predictions,
+        }
+
+    comparison = st.session_state.get("genre_comparison")
+    if comparison is not None:
+        st.dataframe(
+            comparison["metrics"],
+            hide_index=True,
+            column_config={
+                "classifier": "Classifier",
+                "accuracy": st.column_config.NumberColumn("Accuracy", format="%.3f"),
+                "macro_f1": st.column_config.NumberColumn("Macro F1", format="%.3f"),
+            },
+        )
+        st.pyplot(confusion_grid(comparison["cms"], classes))
+
+
 st.set_page_config(page_title="AI Piano Composer & Genre Lab", layout="wide")
 st.title("AI Classical Piano Composer")
 
@@ -164,3 +216,4 @@ with genre_tab:
     render_dataset_panel()
     render_feature_panel()
     render_baseline_panel()
+    render_comparison_panel()

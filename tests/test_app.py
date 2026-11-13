@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 from streamlit.testing.v1 import AppTest
 
-from genre.experiments import split_ids
+from genre.experiments import compare_classifiers, split_ids
 
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -252,3 +252,78 @@ class GenrePanelTests(unittest.TestCase):
         self.assertFalse(self.app.metric)
         self.assertNotIn("genre_baseline", self.app.session_state)
         self.assertNotIn("genre_comparison", self.app.session_state)
+
+    def test_comparison_waits_for_baseline_and_uses_its_exact_split(self):
+        self.assertTrue(self.app.button(key="genre_run_comparison").disabled)
+        self.load_fixture()
+        self.app.number_input(key="genre_seed").set_value(23)
+        self.app.button(key="genre_load_dataset").click().run()
+        features = {
+            "X": np.array([[-10], [-9], [-8], [-7], [7], [8], [9], [10]], dtype=np.float32),
+            "y": np.array(["jazz"] * 4 + ["rock"] * 4),
+            "failures": [],
+        }
+        with patch("genre.dataset.build_feature_dataset", return_value=features):
+            self.app.button(key="genre_extract_features").click().run()
+        self.assertTrue(self.app.button(key="genre_run_comparison").disabled)
+        self.app.button(key="genre_run_baseline").click().run()
+        self.assertFalse(self.app.button(key="genre_run_comparison").disabled)
+
+        baseline = self.app.session_state["genre_baseline"]
+        train, test = baseline["train_indices"], baseline["test_indices"]
+        X, y = features["X"], features["y"]
+        with (
+            patch("genre.experiments.compare_classifiers", wraps=compare_classifiers) as compare,
+            patch("genre.experiments.split_ids", side_effect=AssertionError("Unexpected split")),
+        ):
+            self.app.button(key="genre_run_comparison").click().run()
+            compare.assert_called_once()
+            expected_arrays = (X[train], y[train], X[test], y[test])
+            for supplied, expected in zip(compare.call_args.args[:4], expected_arrays):
+                np.testing.assert_array_equal(supplied, expected)
+            self.assertEqual(compare.call_args.args[4], baseline["classes"])
+            self.assertEqual(compare.call_args.kwargs, {"seed": 23})
+            self.app.run()
+            compare.assert_called_once()
+
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.error)
+        metrics = self.app.dataframe[1].value
+        self.assertEqual(list(metrics.columns), ["classifier", "accuracy", "macro_f1"])
+        self.assertEqual(len(metrics), 5)
+        np.testing.assert_array_equal(metrics["accuracy"], np.ones(5))
+        comparison = self.app.session_state["genre_comparison"]
+        self.assertEqual(list(comparison["cms"]), metrics["classifier"].tolist())
+        for name, matrix in comparison["cms"].items():
+            np.testing.assert_array_equal(matrix, np.eye(2, dtype=int))
+            np.testing.assert_array_equal(comparison["predictions"][name], y[test])
+        images = self.app.get("image") or self.app.get("imgs")
+        self.assertEqual(len(images), 1)
+
+        self.app.button(key="genre_run_baseline").click().run()
+        self.assertNotIn("genre_comparison", self.app.session_state)
+        self.assertEqual(len(self.app.dataframe), 1)
+        self.assertFalse(self.app.get("image") or self.app.get("imgs"))
+
+    def test_failed_comparison_clears_previous_results(self):
+        self.load_fixture()
+        features = {
+            "X": np.array([[-3], [-2], [-1], [1], [2], [3]], dtype=np.float32),
+            "y": np.array(["jazz"] * 3 + ["rock"] * 3),
+            "failures": [],
+        }
+        with patch("genre.dataset.build_feature_dataset", return_value=features):
+            self.app.button(key="genre_extract_features").click().run()
+        self.app.button(key="genre_run_baseline").click().run()
+        self.assertIn("genre_baseline", self.app.session_state)
+        self.app.session_state["genre_comparison"] = "old comparison"
+
+        self.app.button(key="genre_run_comparison").click().run()
+
+        self.assertFalse(self.app.exception)
+        self.assertIn("k-NN", self.app.error[0].value)
+        self.assertIn("Increase tracks per genre", self.app.error[0].value)
+        self.assertIn("genre_baseline", self.app.session_state)
+        self.assertNotIn("genre_comparison", self.app.session_state)
+        self.assertEqual(len(self.app.dataframe), 1)
+        self.assertFalse(self.app.get("image") or self.app.get("imgs"))
