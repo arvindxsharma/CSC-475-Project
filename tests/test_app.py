@@ -8,6 +8,8 @@ from unittest.mock import patch
 import numpy as np
 from streamlit.testing.v1 import AppTest
 
+from genre.experiments import split_ids
+
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 
@@ -179,3 +181,74 @@ class GenrePanelTests(unittest.TestCase):
         self.assertEqual(len(self.app.dataframe[1].value), 4)
         for key in ("genre_features", "genre_baseline", "genre_comparison"):
             self.assertNotIn(key, self.app.session_state)
+
+    def test_baseline_requires_extracted_features(self):
+        self.assertTrue(self.app.button(key="genre_run_baseline").disabled)
+        self.load_fixture()
+        self.assertTrue(self.app.button(key="genre_run_baseline").disabled)
+        self.assertFalse(self.app.metric)
+
+    def test_baseline_uses_stratified_split_and_keeps_it_on_rerun(self):
+        self.load_fixture()
+        seed = 23
+        self.app.number_input(key="genre_seed").set_value(seed)
+        self.app.button(key="genre_load_dataset").click().run()
+        labels = np.array(["rock"] * 4 + ["jazz"] * 4)
+        features = {
+            "X": np.array([[7], [8], [9], [10], [-10], [-9], [-8], [-7]], dtype=np.float32),
+            "ids": np.array([f"track-{i}" for i in range(8)]),
+            "y": labels,
+            "feature_names": ["feature"],
+            "failures": [],
+        }
+        with patch("genre.dataset.build_feature_dataset", return_value=features):
+            self.app.button(key="genre_extract_features").click().run()
+
+        self.app.button(key="genre_run_baseline").click().run()
+
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.error)
+        baseline = self.app.session_state["genre_baseline"]
+        self.assertEqual(baseline["seed"], seed)
+        self.assertEqual(baseline["classes"], ["jazz", "rock"])
+        train, test = baseline["train_indices"], baseline["test_indices"]
+        expected_train, expected_test = split_ids(labels, test_size=0.25, seed=seed)
+        np.testing.assert_array_equal(train, expected_train)
+        np.testing.assert_array_equal(test, expected_test)
+        np.testing.assert_array_equal(baseline["result"]["predictions"], labels[test])
+        self.assertEqual(
+            {metric.label: metric.value for metric in self.app.metric},
+            {"Accuracy": "100.0%", "Macro F1": "1.000"},
+        )
+
+        with patch("genre.experiments.run_naive_bayes", side_effect=AssertionError("Unexpected rerun")):
+            self.app.run()
+        self.assertFalse(self.app.exception)
+        self.assertIs(self.app.session_state["genre_baseline"], baseline)
+
+        self.app.number_input(key="genre_feature_duration").set_value(5.0).run()
+        self.assertFalse(self.app.metric)
+        self.assertNotIn("genre_baseline", self.app.session_state)
+        self.assertTrue(self.app.button(key="genre_run_baseline").disabled)
+
+    def test_invalid_split_clears_baseline_and_comparison(self):
+        self.load_fixture()
+        self.app.session_state["genre_features"] = {
+            "duration": 10.0,
+            "data": {
+                "X": np.ones((4, 1), dtype=np.float32),
+                "y": np.array(["jazz", "rock", "rock", "rock"]),
+                "failures": [],
+            },
+        }
+        self.app.run()
+        self.app.session_state["genre_baseline"] = {"result": "old baseline"}
+        self.app.session_state["genre_comparison"] = "old comparison"
+
+        self.app.button(key="genre_run_baseline").click().run()
+
+        self.assertFalse(self.app.exception)
+        self.assertIn("Cannot stratify", self.app.error[0].value)
+        self.assertFalse(self.app.metric)
+        self.assertNotIn("genre_baseline", self.app.session_state)
+        self.assertNotIn("genre_comparison", self.app.session_state)

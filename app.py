@@ -6,6 +6,7 @@ import streamlit as st
 
 from genre.data import load_music4all
 from genre.dataset import build_feature_dataset
+from genre.experiments import run_naive_bayes, split_ids
 
 
 def render_dataset_panel() -> None:
@@ -101,6 +102,55 @@ def render_feature_panel() -> None:
         st.dataframe(data["failures"], column_order=("id", "path", "error"), hide_index=True)
 
 
+def render_baseline_panel() -> None:
+    """Train the baseline and retain the split for classifier comparison."""
+    st.markdown("#### 3. Train Naive Bayes")
+    features = st.session_state.get("genre_features")
+    run_requested = st.button(
+        "Run Naive Bayes", key="genre_run_baseline", disabled=features is None
+    )
+    if features is None:
+        st.caption("Extract features to train the baseline.")
+        return
+
+    if run_requested:
+        st.session_state.pop("genre_baseline", None)
+        st.session_state.pop("genre_comparison", None)
+        data = features["data"]
+        X, y = data["X"], data["y"]
+        classes = sorted(set(y.tolist()))
+        seed = st.session_state["genre_dataset_config"]["seed"]
+        test_size = 0.25
+        if len(classes) < 2:
+            st.error("At least two genres with usable features are required.")
+            return
+        try:
+            with st.spinner("Training and evaluating Naive Bayes..."):
+                train, test = split_ids(y, test_size=test_size, seed=seed)
+                result = run_naive_bayes(X[train], y[train], X[test], y[test], classes)
+        except ValueError as exc:
+            st.error(f"Could not run Naive Bayes. {exc}")
+            return
+        st.session_state["genre_baseline"] = {
+            "train_indices": train,
+            "test_indices": test,
+            "classes": classes,
+            "seed": seed,
+            "test_size": test_size,
+            "result": result,
+        }
+
+    baseline = st.session_state.get("genre_baseline")
+    if baseline is not None:
+        train_count = len(baseline["train_indices"])
+        test_count = len(baseline["test_indices"])
+        st.caption(f"{train_count:,} training tracks and {test_count:,} test tracks")
+        result = baseline["result"]
+        accuracy, macro_f1 = st.columns(2)
+        accuracy.metric("Accuracy", f"{result['accuracy']:.1%}")
+        macro_f1.metric("Macro F1", f"{result['macro_f1']:.3f}")
+
+
 st.set_page_config(page_title="AI Piano Composer & Genre Lab", layout="wide")
 st.title("AI Classical Piano Composer")
 
@@ -113,3 +163,4 @@ with genre_tab:
     st.subheader("Music4All genre classification")
     render_dataset_panel()
     render_feature_panel()
+    render_baseline_panel()
