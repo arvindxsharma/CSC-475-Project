@@ -38,11 +38,11 @@ Open [localhost:8501](http://localhost:8501) if Streamlit does not open your bro
 ### Run the genre classification demo
 
 1. Open the **Genre classification lab** tab.
-2. Select **Use precomputed Music4All features** and click **Load dataset**. The bundled file contains features for 60 tracks across electronic, pop, and rock, so this demo requires no audio download.
+2. Select **Use sample Music4All features** and click **Load dataset**. The bundled file contains features for 60 tracks across electronic, pop, and rock, so this demo requires no audio download.
 3. Click **Run Naive Bayes** to train and evaluate the baseline.
 4. Click **Compare five classifiers** to view accuracy, macro F1, and confusion matrices for the five models.
 
-If you have Music4All audio locally, clear **Use precomputed Music4All features** and set **Music4All folder** to the folder containing `id_genres.csv` and the extracted `audios/` directory. Click **Load dataset**, then **Extract features** before running Naive Bayes.
+If you have Music4All audio locally, clear **Use sample Music4All features** and set **Music4All folder** to the folder containing `id_genres.csv` and the extracted `audios/` directory. Use **Genres to sample** to select how many genres to draw at random among those with local audio. **Tracks per genre (max)** caps the number of tracks in each selected genre. Click **Load dataset** to see the selected genres, then click **Extract features** before running Naive Bayes.
 
 ---
 

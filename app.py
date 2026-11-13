@@ -20,7 +20,7 @@ def render_dataset_panel() -> None:
         (default_root / folder).is_dir() for folder in ("audios", "audio", "clips")
     )
     use_precomputed = st.checkbox(
-        "Use precomputed Music4All features",
+        "Use sample Music4All features",
         value=not local_available,
         key="genre_use_precomputed",
         help="Use bundled audio features to train and compare models without audio files.",
@@ -34,7 +34,7 @@ def render_dataset_panel() -> None:
     ).strip()
     genre_column, limit_column, seed_column = st.columns(3)
     top_k = genre_column.number_input(
-        "Top genres", min_value=1, value=3, key="genre_top_k", disabled=use_precomputed
+        "Genres to sample", min_value=1, value=3, key="genre_top_k", disabled=use_precomputed
     )
     per_genre_limit = limit_column.number_input(
         "Tracks per genre (max)", min_value=1, value=20, key="genre_per_genre_limit",
@@ -66,7 +66,7 @@ def render_dataset_panel() -> None:
                 if not data["X"].shape[0]:
                     raise ValueError("The bundled feature dataset is empty.")
             except (OSError, ValueError) as exc:
-                st.error(f"Could not load precomputed Music4All features. {exc}")
+                st.error(f"Could not load sample Music4All features. {exc}")
                 return
             st.session_state["genre_features"] = {"duration": 10.0, "data": data}
             st.session_state["genre_dataset_config"] = config
@@ -80,23 +80,34 @@ def render_dataset_panel() -> None:
             st.dataframe(counts, hide_index=True)
         return
 
-    if load_requested:
-        try:
-            with st.spinner("Checking available audio and selecting tracks..."):
-                dataset = load_music4all(**config)
-        except (OSError, ValueError) as exc:
-            st.error(f"Could not load Music4All. {exc}")
-            return
-        if dataset.empty:
-            st.warning("No tracks with matching audio were found.")
-            return
-        st.session_state["genre_dataset"] = dataset
-        st.session_state["genre_dataset_config"] = config
+    if not load_requested:
+        return
 
-    dataset = st.session_state.get("genre_dataset")
-    if dataset is not None:
-        counts = dataset["genre"].value_counts().rename_axis("genre").reset_index(name="tracks")
-        st.caption(f"{len(dataset):,} tracks across {len(counts):,} genres")
+    selection_summary = st.empty()
+    try:
+        with st.spinner("Checking available audio and selecting tracks..."):
+            available = load_music4all(root, top_k=None)
+            if available.empty:
+                st.warning("No tracks with matching audio were found.")
+                return
+
+            genres = pd.Series(sorted(available["genre"].unique()))
+            selected_genres = genres.sample(n=min(top_k, len(genres)), random_state=seed)
+            selected_tracks = available[available["genre"].isin(selected_genres)]
+            dataset = pd.concat([
+                group.sample(n=min(per_genre_limit, len(group)), random_state=seed)
+                for _, group in selected_tracks.groupby("genre", sort=True)
+            ]).sort_values("id", ignore_index=True)
+    except (OSError, ValueError) as exc:
+        st.error(f"Could not load Music4All. {exc}")
+        return
+
+    st.session_state["genre_dataset"] = dataset
+    st.session_state["genre_dataset_config"] = config
+    counts = dataset["genre"].value_counts().reindex(selected_genres)
+    counts = counts.rename_axis("genre").reset_index(name="tracks")
+    with selection_summary.container():
+        st.caption(f"Selected genres ({len(dataset):,} tracks)")
         st.dataframe(counts, hide_index=True)
 
 

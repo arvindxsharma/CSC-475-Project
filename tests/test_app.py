@@ -38,10 +38,14 @@ class GenrePanelTests(unittest.TestCase):
     def test_initial_view_has_no_loaded_dataset(self):
         self.assertFalse(self.app.exception)
         self.assertEqual(self.app.button(key="genre_load_dataset").label, "Load dataset")
+        self.assertEqual(
+            self.app.checkbox(key="genre_use_precomputed").label, "Use sample Music4All features"
+        )
+        self.assertEqual(self.app.number_input(key="genre_top_k").label, "Genres to sample")
         self.assertFalse(self.app.dataframe)
         self.assertNotIn("genre_dataset", self.app.session_state)
 
-    def test_loads_local_metadata_and_keeps_summary_on_rerun(self):
+    def test_loads_local_metadata_and_hides_summary_on_rerun(self):
         self.load_fixture()
         self.assertFalse(self.app.exception)
         dataset = self.app.session_state["genre_dataset"]
@@ -55,7 +59,8 @@ class GenrePanelTests(unittest.TestCase):
         with patch("genre.data.load_music4all", side_effect=AssertionError("Unexpected reload")):
             self.app.run()
         self.assertFalse(self.app.exception)
-        self.assertEqual(len(self.app.dataframe), 1)
+        self.assertFalse(self.app.dataframe)
+        self.assertIs(self.app.session_state["genre_dataset"], dataset)
 
     def test_changing_settings_clears_results_until_reload(self):
         self.load_fixture()
@@ -156,7 +161,7 @@ class GenrePanelTests(unittest.TestCase):
 
         self.assertFalse(self.app.exception)
         self.assertIn("3 tracks", self.app.warning[0].value)
-        self.assertEqual(self.app.dataframe[1].value["id"].tolist(), ["002", "003", "005"])
+        self.assertEqual(self.app.dataframe[0].value["id"].tolist(), ["002", "003", "005"])
         self.assertEqual(self.app.session_state["genre_features"]["data"]["ids"].tolist(), ["001"])
 
     def test_failed_rebuild_removes_previous_features_and_model_results(self):
@@ -180,7 +185,7 @@ class GenrePanelTests(unittest.TestCase):
 
         self.assertFalse(self.app.exception)
         self.assertIn("No tracks produced usable features", self.app.error[0].value)
-        self.assertEqual(len(self.app.dataframe[1].value), 4)
+        self.assertEqual(len(self.app.dataframe[0].value), 4)
         for key in ("genre_features", "genre_baseline", "genre_comparison"):
             self.assertNotIn(key, self.app.session_state)
 
@@ -290,7 +295,7 @@ class GenrePanelTests(unittest.TestCase):
 
         self.assertFalse(self.app.exception)
         self.assertFalse(self.app.error)
-        metrics = self.app.dataframe[1].value
+        metrics = self.app.dataframe[0].value
         self.assertEqual(list(metrics.columns), ["classifier", "accuracy", "macro_f1"])
         self.assertEqual(len(metrics), 5)
         np.testing.assert_array_equal(metrics["accuracy"], np.ones(5))
@@ -304,7 +309,7 @@ class GenrePanelTests(unittest.TestCase):
 
         self.app.button(key="genre_run_baseline").click().run()
         self.assertNotIn("genre_comparison", self.app.session_state)
-        self.assertEqual(len(self.app.dataframe), 1)
+        self.assertFalse(self.app.dataframe)
         self.assertFalse(self.app.get("image") or self.app.get("imgs"))
 
     def test_failed_comparison_clears_previous_results(self):
@@ -327,7 +332,7 @@ class GenrePanelTests(unittest.TestCase):
         self.assertIn("Increase tracks per genre", self.app.error[0].value)
         self.assertIn("genre_baseline", self.app.session_state)
         self.assertNotIn("genre_comparison", self.app.session_state)
-        self.assertEqual(len(self.app.dataframe), 1)
+        self.assertFalse(self.app.dataframe)
         self.assertFalse(self.app.get("image") or self.app.get("imgs"))
 
 
@@ -382,3 +387,31 @@ class GenrePanelTests(unittest.TestCase):
         self.assertIn("Invalid archive", self.app.error[0].value)
         self.assertTrue(self.app.button(key="genre_run_baseline").disabled)
         self.assertNotIn("genre_features", self.app.session_state)
+
+
+    def test_local_sampling_can_pick_rare_genre_and_keeps_all_its_tracks(self):
+        root = self.root
+        rows = ["id\tgenres"]
+        for label, count in (("blues", 1), ("rock", 8)):
+            for index in range(count):
+                track_id = f"{label}-{index}"
+                rows.append(f"{track_id}\t{label}")
+                (root / "audios" / f"{track_id}.mp3").touch()
+        rows.append("no-audio\tpop")
+        (root / "id_genres.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        self.app.number_input(key="genre_top_k").set_value(1)
+        self.app.number_input(key="genre_per_genre_limit").set_value(3)
+        for seed, genre, tracks in ((1, "blues", 1), (0, "rock", 3), (1, "blues", 1)):
+            self.app.number_input(key="genre_seed").set_value(seed)
+            self.load_fixture()
+            self.assertFalse(self.app.exception)
+            self.assertFalse(self.app.error)
+            frame = self.app.session_state["genre_dataset"]
+            self.assertEqual(frame["genre"].tolist(), [genre] * tracks)
+            self.assertEqual(
+                self.app.dataframe[0].value.set_index("genre")["tracks"].to_dict(), {genre: tracks}
+            )
+
+        self.app.number_input(key="genre_seed").set_value(2).run()
+        self.assertFalse(self.app.dataframe)
+        self.assertNotIn("genre_dataset", self.app.session_state)
