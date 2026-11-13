@@ -1,17 +1,18 @@
-"""Streamlit checks for the genre dataset panel."""
+"""Streamlit checks for the genre workflow panels."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 from streamlit.testing.v1 import AppTest
 
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 
 
-class DatasetPanelTests(unittest.TestCase):
+class GenrePanelTests(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -93,3 +94,88 @@ class DatasetPanelTests(unittest.TestCase):
         self.assertFalse(self.app.exception)
         self.assertIn("matching audio", self.app.warning[0].value)
         self.assertNotIn("genre_dataset", self.app.session_state)
+
+    def test_extract_button_requires_loaded_dataset(self):
+        self.assertTrue(self.app.button(key="genre_extract_features").disabled)
+        self.load_fixture()
+        self.assertFalse(self.app.button(key="genre_extract_features").disabled)
+
+    def test_extracts_aligned_features_and_clears_stale_results_on_duration_change(self):
+        self.load_fixture()
+        dataset = self.app.session_state["genre_dataset"]
+        features = {
+            "X": np.ones((4, 68), dtype=np.float32),
+            "ids": dataset["id"].to_numpy(dtype=str),
+            "y": dataset["genre"].to_numpy(dtype=str),
+            "feature_names": [f"feature_{i}" for i in range(68)],
+            "failures": [],
+        }
+        self.app.number_input(key="genre_feature_duration").set_value(3.0)
+        with patch("genre.dataset.build_feature_dataset", return_value=features) as extract:
+            self.app.button(key="genre_extract_features").click().run()
+            extract.assert_called_once()
+            self.assertIs(extract.call_args.args[0], dataset)
+            self.assertEqual(extract.call_args.kwargs, {"duration": 3.0})
+            self.app.run()
+            extract.assert_called_once()
+
+        self.assertFalse(self.app.exception)
+        self.assertIs(self.app.session_state["genre_features"]["data"], features)
+        self.assertIn("4 tracks", self.app.success[0].value)
+        self.assertIn("68 features", self.app.success[0].value)
+        self.app.session_state["genre_baseline"] = "old baseline"
+        self.app.session_state["genre_comparison"] = "old comparison"
+
+        self.app.number_input(key="genre_feature_duration").set_value(5.0).run()
+
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.success)
+        self.assertIs(self.app.session_state["genre_dataset"], dataset)
+        for key in ("genre_features", "genre_baseline", "genre_comparison"):
+            self.assertNotIn(key, self.app.session_state)
+
+    def test_reports_failed_tracks_and_preserves_successful_rows(self):
+        self.load_fixture()
+        dataset = self.app.session_state["genre_dataset"]
+        features = {
+            "X": np.ones((1, 68), dtype=np.float32),
+            "ids": np.array(["001"]),
+            "y": np.array(["rock"]),
+            "feature_names": [f"feature_{i}" for i in range(68)],
+            "failures": [
+                {"id": row.id, "path": row.path, "error": "Invalid audio"}
+                for row in dataset.iloc[1:].itertuples(index=False)
+            ],
+        }
+        with patch("genre.dataset.build_feature_dataset", return_value=features):
+            self.app.button(key="genre_extract_features").click().run()
+
+        self.assertFalse(self.app.exception)
+        self.assertIn("3 tracks", self.app.warning[0].value)
+        self.assertEqual(self.app.dataframe[1].value["id"].tolist(), ["002", "003", "005"])
+        self.assertEqual(self.app.session_state["genre_features"]["data"]["ids"].tolist(), ["001"])
+
+    def test_failed_rebuild_removes_previous_features_and_model_results(self):
+        self.load_fixture()
+        dataset = self.app.session_state["genre_dataset"]
+        self.app.session_state["genre_features"] = {"duration": 10.0}
+        self.app.session_state["genre_baseline"] = "old baseline"
+        self.app.session_state["genre_comparison"] = "old comparison"
+        features = {
+            "X": np.empty((0, 68), dtype=np.float32),
+            "ids": np.array([], dtype=str),
+            "y": np.array([], dtype=str),
+            "feature_names": [f"feature_{i}" for i in range(68)],
+            "failures": [
+                {"id": row.id, "path": row.path, "error": "Invalid audio"}
+                for row in dataset.itertuples(index=False)
+            ],
+        }
+        with patch("genre.dataset.build_feature_dataset", return_value=features):
+            self.app.button(key="genre_extract_features").click().run()
+
+        self.assertFalse(self.app.exception)
+        self.assertIn("No tracks produced usable features", self.app.error[0].value)
+        self.assertEqual(len(self.app.dataframe[1].value), 4)
+        for key in ("genre_features", "genre_baseline", "genre_comparison"):
+            self.assertNotIn(key, self.app.session_state)

@@ -5,6 +5,7 @@ from pathlib import Path
 import streamlit as st
 
 from genre.data import load_music4all
+from genre.dataset import build_feature_dataset
 
 
 def render_dataset_panel() -> None:
@@ -54,6 +55,52 @@ def render_dataset_panel() -> None:
         st.dataframe(counts, hide_index=True)
 
 
+def render_feature_panel() -> None:
+    """Extract features for the current sample and show any skipped tracks."""
+    st.markdown("#### 2. Extract features")
+    dataset = st.session_state.get("genre_dataset")
+    duration = st.number_input(
+        "Audio per track (seconds)",
+        min_value=0.5, max_value=30.0, value=10.0, step=0.5,
+        key="genre_feature_duration",
+        disabled=dataset is None,
+    )
+    extract_requested = st.button(
+        "Extract features", key="genre_extract_features", disabled=dataset is None
+    )
+    if dataset is None:
+        st.caption("Load a dataset to extract features.")
+        return
+
+    previous = st.session_state.get("genre_features")
+    if extract_requested or (previous is not None and previous["duration"] != duration):
+        for key in ("genre_features", "genre_baseline", "genre_comparison"):
+            st.session_state.pop(key, None)
+
+    if extract_requested:
+        try:
+            with st.spinner("Extracting audio features..."):
+                data = build_feature_dataset(dataset, duration=duration)
+        except (OSError, ValueError) as exc:
+            st.error(f"Could not extract features. {exc}")
+            return
+        if data["X"].shape[0]:
+            st.session_state["genre_features"] = {"duration": duration, "data": data}
+    elif "genre_features" in st.session_state:
+        data = st.session_state["genre_features"]["data"]
+    else:
+        return
+
+    track_count, feature_count = data["X"].shape
+    if track_count:
+        st.success(f"Processed {track_count:,} tracks with {feature_count:,} features per track.")
+    else:
+        st.error("No tracks produced usable features.")
+    if data["failures"]:
+        st.warning(f"Skipped {len(data['failures']):,} tracks during feature extraction.")
+        st.dataframe(data["failures"], column_order=("id", "path", "error"), hide_index=True)
+
+
 st.set_page_config(page_title="AI Piano Composer & Genre Lab", layout="wide")
 st.title("AI Classical Piano Composer")
 
@@ -65,3 +112,4 @@ with composer_tab:
 with genre_tab:
     st.subheader("Music4All genre classification")
     render_dataset_panel()
+    render_feature_panel()
