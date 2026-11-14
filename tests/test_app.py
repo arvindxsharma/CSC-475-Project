@@ -45,7 +45,7 @@ class GenrePanelTests(unittest.TestCase):
         self.assertFalse(self.app.dataframe)
         self.assertNotIn("genre_dataset", self.app.session_state)
 
-    def test_loads_local_metadata_and_hides_summary_on_rerun(self):
+    def test_loads_local_metadata_and_keeps_summary_until_refresh(self):
         self.load_fixture()
         self.assertFalse(self.app.exception)
         dataset = self.app.session_state["genre_dataset"]
@@ -59,8 +59,15 @@ class GenrePanelTests(unittest.TestCase):
         with patch("genre.data.load_music4all", side_effect=AssertionError("Unexpected reload")):
             self.app.run()
         self.assertFalse(self.app.exception)
-        self.assertFalse(self.app.dataframe)
+        self.assertEqual(
+            self.app.dataframe[0].value.set_index("genre")["tracks"].to_dict(),
+            {"jazz": 2, "rock": 2},
+        )
         self.assertIs(self.app.session_state["genre_dataset"], dataset)
+
+        refreshed = AppTest.from_file(str(APP), default_timeout=20).run()
+        self.assertFalse(refreshed.exception)
+        self.assertFalse(refreshed.dataframe)
 
     def test_changing_settings_clears_results_until_reload(self):
         self.load_fixture()
@@ -70,7 +77,11 @@ class GenrePanelTests(unittest.TestCase):
         self.app.number_input(key="genre_per_genre_limit").set_value(1).run()
 
         self.assertFalse(self.app.exception)
-        self.assertFalse(self.app.dataframe)
+        self.assertEqual(
+            self.app.dataframe[0].value.set_index("genre")["tracks"].to_dict(),
+            {"jazz": 2, "rock": 2},
+        )
+        self.assertTrue(self.app.button(key="genre_extract_features").disabled)
         for key in (
             "genre_dataset", "genre_dataset_config", "genre_features",
             "genre_baseline", "genre_comparison",
@@ -132,6 +143,10 @@ class GenrePanelTests(unittest.TestCase):
         self.assertIs(self.app.session_state["genre_features"]["data"], features)
         self.assertIn("4 tracks", self.app.success[0].value)
         self.assertIn("68 features", self.app.success[0].value)
+        self.assertEqual(
+            self.app.dataframe[0].value.set_index("genre")["tracks"].to_dict(),
+            {"jazz": 2, "rock": 2},
+        )
         self.app.session_state["genre_baseline"] = "old baseline"
         self.app.session_state["genre_comparison"] = "old comparison"
 
@@ -161,7 +176,7 @@ class GenrePanelTests(unittest.TestCase):
 
         self.assertFalse(self.app.exception)
         self.assertIn("3 tracks", self.app.warning[0].value)
-        self.assertEqual(self.app.dataframe[0].value["id"].tolist(), ["002", "003", "005"])
+        self.assertEqual(self.app.dataframe[1].value["id"].tolist(), ["002", "003", "005"])
         self.assertEqual(self.app.session_state["genre_features"]["data"]["ids"].tolist(), ["001"])
 
     def test_failed_rebuild_removes_previous_features_and_model_results(self):
@@ -185,7 +200,7 @@ class GenrePanelTests(unittest.TestCase):
 
         self.assertFalse(self.app.exception)
         self.assertIn("No tracks produced usable features", self.app.error[0].value)
-        self.assertEqual(len(self.app.dataframe[0].value), 4)
+        self.assertEqual(len(self.app.dataframe[1].value), 4)
         for key in ("genre_features", "genre_baseline", "genre_comparison"):
             self.assertNotIn(key, self.app.session_state)
 
@@ -295,7 +310,7 @@ class GenrePanelTests(unittest.TestCase):
 
         self.assertFalse(self.app.exception)
         self.assertFalse(self.app.error)
-        metrics = self.app.dataframe[0].value
+        metrics = self.app.dataframe[1].value
         self.assertEqual(list(metrics.columns), ["classifier", "accuracy", "macro_f1"])
         self.assertEqual(len(metrics), 5)
         np.testing.assert_array_equal(metrics["accuracy"], np.ones(5))
@@ -309,7 +324,7 @@ class GenrePanelTests(unittest.TestCase):
 
         self.app.button(key="genre_run_baseline").click().run()
         self.assertNotIn("genre_comparison", self.app.session_state)
-        self.assertFalse(self.app.dataframe)
+        self.assertEqual(len(self.app.dataframe), 1)
         self.assertFalse(self.app.get("image") or self.app.get("imgs"))
 
     def test_failed_comparison_clears_previous_results(self):
@@ -332,7 +347,7 @@ class GenrePanelTests(unittest.TestCase):
         self.assertIn("Increase tracks per genre", self.app.error[0].value)
         self.assertIn("genre_baseline", self.app.session_state)
         self.assertNotIn("genre_comparison", self.app.session_state)
-        self.assertFalse(self.app.dataframe)
+        self.assertEqual(len(self.app.dataframe), 1)
         self.assertFalse(self.app.get("image") or self.app.get("imgs"))
 
 
@@ -371,6 +386,10 @@ class GenrePanelTests(unittest.TestCase):
             self.assertEqual(len(self.app.dataframe[1].value), 5)
 
         self.app.checkbox(key="genre_use_precomputed").uncheck().run()
+        self.assertEqual(
+            self.app.dataframe[0].value.set_index("genre")["tracks"].to_dict(),
+            {"electronic": 20, "pop": 20, "rock": 20},
+        )
         self.assertTrue(self.app.button(key="genre_run_baseline").disabled)
         for key in ("genre_features", "genre_baseline", "genre_comparison"):
             self.assertNotIn(key, self.app.session_state)
@@ -413,5 +432,7 @@ class GenrePanelTests(unittest.TestCase):
             )
 
         self.app.number_input(key="genre_seed").set_value(2).run()
-        self.assertFalse(self.app.dataframe)
+        self.assertEqual(
+            self.app.dataframe[0].value.set_index("genre")["tracks"].to_dict(), {"blues": 1}
+        )
         self.assertNotIn("genre_dataset", self.app.session_state)
