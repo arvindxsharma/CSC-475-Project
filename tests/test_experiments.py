@@ -345,3 +345,88 @@ class RunScalingExperimentTests(unittest.TestCase):
             experiments.run_scaling_experiment(
                 Xtr, ["jazz"] * 3 + ["rock"] * 3, [[8]], ["jazz"], ["jazz", "pop"]
             )
+
+
+class RunAugmentationExperimentTests(unittest.TestCase):
+    def setUp(self):
+        self.Xtr = np.arange(6).reshape(-1, 1)
+        self.ytr = np.array(["jazz"] * 3 + ["rock"] * 3)
+        self.Xte = np.array([[91], [90]])
+        self.yte = np.array(["rock", "jazz"])
+        self.classes = ["jazz", "rock"]
+        self.train_ids = ["a", "b", "c", "d", "e", "f"]
+        self.test_ids = ["held-rock", "held-jazz"]
+        self.augmented = {
+            "pitch": {"X": [[10], [11]], "ids": ["f", "f"], "y": ["rock", "rock"]},
+            "time": {"X": [[20]], "ids": ["a"], "y": ["jazz"]},
+        }
+
+    def test_compares_four_conditions_on_the_original_test_tracks(self):
+        models = []
+        expected_added = [[], [10, 11], [20], [10, 11, 20]]
+        expected_labels = [[], ["rock", "rock"], ["jazz"], ["rock", "rock", "jazz"]]
+
+        def time_model(model, Xtr, ytr, Xte, yte, classes):
+            condition = len(models) // 5
+            models.append(model)
+            np.testing.assert_array_equal(Xtr[:, 0], list(range(6)) + expected_added[condition])
+            np.testing.assert_array_equal(ytr, self.ytr.tolist() + expected_labels[condition])
+            np.testing.assert_array_equal(Xte, self.Xte)
+            np.testing.assert_array_equal(yte, self.yte)
+            self.assertEqual(list(classes), self.classes)
+            return {
+                "accuracy": 0.75, "macro_f1": 0.6, "train_s": 0.02,
+                "predict_s": 0.004, "predict_ms_per_track": 2.0,
+            }
+
+        with patch.object(experiments, "fit_and_time_classifier", side_effect=time_model):
+            results = experiments.run_augmentation_experiment(
+                self.Xtr, self.ytr, self.Xte, self.yte, self.classes, self.augmented,
+                train_ids=self.train_ids, test_ids=self.test_ids, seed=7,
+            )
+
+        self.assertEqual(len({id(model) for model in models}), 20)
+        self.assertEqual(
+            results["augmentation"].unique().tolist(),
+            ["none", "pitch", "time", "pitch+time"],
+        )
+        self.assertEqual(results["classifier"].tolist(), list(get_classifiers()) * 4)
+        self.assertEqual(results["n_train"].tolist(), [6] * 5 + [8] * 5 + [7] * 5 + [9] * 5)
+        self.assertEqual(results["n_augmented"].tolist(), [0] * 5 + [2] * 5 + [1] * 5 + [3] * 5)
+        self.assertTrue(results["n_test"].eq(2).all())
+        self.assertTrue(results["accuracy"].eq(0.75).all())
+        self.assertTrue(results["predict_ms_per_track"].eq(2.0).all())
+        self.assertTrue(results["error"].isna().all())
+
+    def test_rejects_held_out_sources_and_changed_labels_before_training(self):
+        for source, label, message in (
+            ("held-rock", "rock", "training track"),
+            ("a", "rock", "label"),
+        ):
+            with self.subTest(source=source, label=label):
+                augmented = {**self.augmented, "time": {"X": [[20]], "ids": [source], "y": [label]}}
+                with (
+                    patch.object(experiments, "fit_and_time_classifier") as fit,
+                    self.assertRaisesRegex(ValueError, message),
+                ):
+                    experiments.run_augmentation_experiment(
+                        self.Xtr, self.ytr, self.Xte, self.yte, self.classes, augmented,
+                        train_ids=self.train_ids, test_ids=self.test_ids,
+                    )
+                fit.assert_not_called()
+
+    def test_marks_conditions_missing_variants_without_skipping_other_results(self):
+        self.augmented["time"] = {"X": np.empty((0, 1)), "ids": [], "y": []}
+        with patch.object(experiments, "fit_and_time_classifier", return_value={
+            "accuracy": 0.5, "macro_f1": 0.5, "train_s": 1.0,
+            "predict_s": 0.01, "predict_ms_per_track": 5.0,
+        }) as fit:
+            results = experiments.run_augmentation_experiment(
+                self.Xtr, self.ytr, self.Xte, self.yte, self.classes, self.augmented,
+                train_ids=self.train_ids, test_ids=self.test_ids,
+            )
+        self.assertEqual(fit.call_count, 10)
+        skipped = results[results["error"].notna()]
+        self.assertEqual(skipped["augmentation"].unique().tolist(), ["time", "pitch+time"])
+        self.assertTrue(skipped["error"].str.contains("time").all())
+        self.assertTrue(skipped["accuracy"].isna().all())

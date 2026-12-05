@@ -243,3 +243,85 @@ def run_scaling_experiment(
             rows.append(row)
 
     return pd.DataFrame(rows)
+
+
+def run_augmentation_experiment(
+    Xtr, ytr, Xte, yte, classes, augmented: dict, *, train_ids, test_ids, seed: int = 0,
+) -> pd.DataFrame:
+    """Compare the original training set with pitch, time, and both variants.
+
+    Pass the output of build_augmented_features and the IDs for both splits.
+    Every variant must come from a training track and retain its genre label.
+    Each condition fits fresh classifiers with the same seed and scores the
+    original test set. Timings cover one fit and one prediction per model.
+    """
+    Xtr, ytr, Xte, yte, classes, train_ids, test_ids = map(
+        np.asarray, (Xtr, ytr, Xte, yte, classes, train_ids, test_ids)
+    )
+    if (
+        Xtr.ndim != 2 or Xte.ndim != 2 or ytr.ndim != 1 or yte.ndim != 1
+        or len(Xtr) != len(ytr) or len(Xte) != len(yte)
+        or not len(ytr) or not len(yte) or Xtr.shape[1] != Xte.shape[1]
+    ):
+        raise ValueError("Provide aligned, nonempty train and test arrays with the same features.")
+    if (
+        classes.ndim != 1 or len(classes) < 2 or len(set(classes)) != len(classes)
+        or set(classes) != set(ytr) or not set(yte).issubset(classes)
+    ):
+        raise ValueError("classes must match the training genres and cover every test genre.")
+    for name, ids, labels in (("train_ids", train_ids, ytr), ("test_ids", test_ids, yte)):
+        if (
+            ids.shape != labels.shape or ids.dtype.kind != "U"
+            or any(not track_id.strip() for track_id in ids) or len(set(ids)) != len(ids)
+        ):
+            raise ValueError(f"{name} must provide one unique, nonblank track ID per row.")
+    if set(train_ids).intersection(test_ids):
+        raise ValueError("Training and test track IDs must be disjoint.")
+
+    label_by_id = dict(zip(train_ids, ytr))
+    groups = {}
+    for kind in ("pitch", "time"):
+        group = augmented.get(kind)
+        if not isinstance(group, dict) or not {"X", "ids", "y"}.issubset(group):
+            raise ValueError(f"Augmented {kind} features must provide X, ids, and y.")
+        features, ids, labels = (np.asarray(group[key]) for key in ("X", "ids", "y"))
+        if (
+            features.ndim != 2 or features.shape[1] != Xtr.shape[1]
+            or ids.shape != (len(features),) or labels.shape != (len(features),)
+        ):
+            raise ValueError(f"Augmented {kind} features, IDs, and labels must align.")
+        for track_id, label in zip(ids, labels):
+            if track_id not in label_by_id:
+                raise ValueError(f"Augmented {kind} source {track_id!r} is not a training track.")
+            if label != label_by_id[track_id]:
+                raise ValueError(f"Augmented {kind} label differs from its source {track_id!r}.")
+        groups[kind] = (features, labels)
+
+    conditions = {"none": (), "pitch": ("pitch",), "time": ("time",), "pitch+time": ("pitch", "time")}
+    metrics = ("accuracy", "macro_f1", "train_s", "predict_s", "predict_ms_per_track")
+    rows = []
+    for condition, kinds in conditions.items():
+        condition_X = np.concatenate([Xtr, *(groups[kind][0] for kind in kinds)])
+        condition_y = np.concatenate([ytr, *(groups[kind][1] for kind in kinds)])
+        n_train = len(condition_y)
+        missing = [kind for kind in kinds if not len(groups[kind][0])]
+        for name, model in get_classifiers(seed).items():
+            row = {
+                "augmentation": condition, "classifier": name, "n_train": n_train,
+                "n_augmented": n_train - len(ytr), "n_test": len(yte),
+                **dict.fromkeys(metrics, np.nan), "error": None,
+            }
+            estimator = model.steps[-1][1]
+            if missing:
+                row["error"] = f"No usable {' or '.join(missing)} variants."
+            elif isinstance(estimator, KNeighborsClassifier) and n_train < estimator.n_neighbors:
+                row["error"] = f"Need at least {estimator.n_neighbors} training rows for {name}."
+            else:
+                try:
+                    result = fit_and_time_classifier(model, condition_X, condition_y, Xte, yte, classes)
+                except ValueError as error:
+                    raise ValueError(f"{name} failed for the {condition} condition: {error}") from error
+                row.update({key: result[key] for key in metrics})
+            rows.append(row)
+
+    return pd.DataFrame(rows)
