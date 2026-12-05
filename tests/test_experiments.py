@@ -285,3 +285,63 @@ class FitAndTimeClassifierTests(unittest.TestCase):
         self.assertAlmostEqual(result["macro_f1"], 1 / 3)
         np.testing.assert_array_equal(result["confusion_matrix"], [[0, 1], [0, 1]])
         np.testing.assert_array_equal(result["predictions"], ["jazz", "jazz"])
+
+class RunScalingExperimentTests(unittest.TestCase):
+    def test_reuses_test_set_and_grows_seeded_training_subsets(self):
+        train = np.arange(40).reshape(-1, 1)
+        train_labels = np.repeat(["jazz", "pop", "rock"], [1, 15, 24])
+        test = np.array([[56], [52], [54]])
+        test_labels = np.array(["rock", "jazz", "pop"])
+        classes = ["jazz", "pop", "rock"]
+        models = []
+        subsets = []
+
+        def time_model(model, Xtr, ytr, Xte, yte, labels):
+            models.append(model)
+            subsets.append(Xtr[:, 0].tolist())
+            self.assertEqual(set(ytr), set(classes))
+            np.testing.assert_array_equal(train_labels[Xtr[:, 0]], ytr)
+            np.testing.assert_array_equal(Xte, test)
+            np.testing.assert_array_equal(yte, test_labels)
+            self.assertEqual(list(labels), classes)
+            elapsed = [0.2, 1.0, 0.3][(len(models) - 1) % 3]
+            return {
+                "accuracy": 0.75, "macro_f1": 0.6, "train_s": elapsed,
+                "predict_s": elapsed / 2, "predict_ms_per_track": elapsed * 500 / len(test),
+            }
+
+        with patch.object(experiments, "fit_and_time_classifier", side_effect=time_model):
+            results = experiments.run_scaling_experiment(
+                train, train_labels, test, test_labels, classes, seed=7
+            )
+
+        self.assertEqual(len({id(model) for model in models}), 57)
+        previous = set()
+        for fraction, size in [(0.1, 4), (0.25, 10), (0.5, 20), (1.0, 40)]:
+            rows = results[results["fraction"] == fraction]
+            self.assertEqual(rows["classifier"].tolist(), list(get_classifiers()))
+            self.assertTrue(rows["n_train"].eq(size).all())
+            self.assertTrue(rows["n_test"].eq(3).all())
+            matching = [subset for subset in subsets if len(subset) == size]
+            self.assertTrue(all(subset == matching[0] for subset in matching))
+            self.assertLess(previous, set(matching[0]))
+            previous = set(matching[0])
+
+        self.assertEqual(subsets[-1], list(range(40)))
+        successful = results[results["error"].isna()]
+        np.testing.assert_allclose(successful["accuracy"], 0.75)
+        np.testing.assert_allclose(successful["macro_f1"], 0.6)
+        np.testing.assert_allclose(successful["train_s"], 0.3)
+        np.testing.assert_allclose(successful["predict_s"], 0.15)
+        np.testing.assert_allclose(successful["predict_ms_per_track"], 50.0)
+        skipped = results[results["error"].notna()]
+        self.assertEqual(skipped["classifier"].tolist(), ["k-NN (k=5)"])
+        self.assertIn("5 training tracks", skipped["error"].iloc[0])
+        self.assertTrue(skipped[["accuracy", "macro_f1", "train_s", "predict_s"]].isna().all().all())
+
+    def test_rejects_class_lists_that_omit_training_genres(self):
+        Xtr = np.arange(6).reshape(-1, 1)
+        with self.assertRaisesRegex(ValueError, "classes.*training genres"):
+            experiments.run_scaling_experiment(
+                Xtr, ["jazz"] * 3 + ["rock"] * 3, [[8]], ["jazz"], ["jazz", "pop"]
+            )

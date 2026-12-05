@@ -159,3 +159,87 @@ def fit_and_time_classifier(model: Pipeline, Xtr, ytr, Xte, yte, classes) -> dic
         "predict_s": predict_s,
         "predict_ms_per_track": 1000 * predict_s / len(result["predictions"]),
     }
+
+
+def run_scaling_experiment(
+    Xtr, ytr, Xte, yte, classes,
+    fractions=(0.1, 0.25, 0.5, 1.0), repeats: int = 3, seed: int = 0,
+) -> pd.DataFrame:
+    """Benchmark fresh models on nested training subsets and a fixed test set.
+
+    Each fraction uses the whole-track count rounded down. Smaller subsets
+    preserve every training genre when the requested count permits it.
+    Repeats keep the model seed fixed and report median wall-clock timings.
+    Skipped runs retain their requested count and a reason in the error column.
+    """
+    Xtr, ytr, Xte, yte, classes = map(np.asarray, (Xtr, ytr, Xte, yte, classes))
+    if (
+        Xtr.ndim != 2 or Xte.ndim != 2 or ytr.ndim != 1 or yte.ndim != 1
+        or len(Xtr) != len(ytr) or len(Xte) != len(yte)
+        or not len(ytr) or not len(yte) or Xtr.shape[1] != Xte.shape[1]
+    ):
+        raise ValueError("Provide aligned, nonempty train and test arrays with the same features.")
+    if (
+        classes.ndim != 1 or len(classes) < 2
+        or len(set(classes)) != len(classes) or set(classes) != set(ytr)
+    ):
+        raise ValueError("classes must match the distinct training genres (at least two).")
+    if not set(yte).issubset(classes):
+        raise ValueError("Test genres must appear in classes.")
+
+    fractions = tuple(fractions)
+    if not fractions or any(not 0 < fraction <= 1 for fraction in fractions):
+        raise ValueError("Training fractions must be greater than 0 and at most 1.")
+    if isinstance(repeats, bool) or not isinstance(repeats, (int, np.integer)) or repeats < 1:
+        raise ValueError("repeats must be a positive integer.")
+
+    rng = np.random.default_rng(seed)
+    shuffled_genres = []
+    priorities = []
+    for genre in classes:
+        indices = rng.permutation(np.flatnonzero(ytr == genre))
+        shuffled_genres.append(indices)
+        # Include one track per genre first, then interleave the remaining
+        # tracks in proportion to how many each genre has left.
+        genre_priority = np.zeros(len(indices))
+        if len(indices) > 1:
+            genre_priority[1:] = (np.arange(len(indices) - 1) + 0.5) / (len(indices) - 1)
+        priorities.append(genre_priority)
+    order = np.concatenate(shuffled_genres)[np.argsort(np.concatenate(priorities), kind="stable")]
+
+    metrics = ("accuracy", "macro_f1", "train_s", "predict_s", "predict_ms_per_track")
+    rows = []
+    for fraction in fractions:
+        n_train = int(len(ytr) * fraction)
+        indices = np.sort(order[:n_train])
+        subset_X, subset_y = Xtr[indices], ytr[indices]
+        model_sets = [get_classifiers(seed) for _ in range(repeats)]
+        for name, model in model_sets[0].items():
+            row = {
+                "classifier": name, "fraction": fraction, "n_train": n_train,
+                "n_test": len(yte), **dict.fromkeys(metrics, np.nan), "error": None,
+            }
+            estimator = model.steps[-1][1]
+            if n_train < len(classes):
+                row["error"] = f"Need at least {len(classes)} training tracks to include every genre."
+            elif isinstance(estimator, KNeighborsClassifier) and n_train < estimator.n_neighbors:
+                row["error"] = f"Need at least {estimator.n_neighbors} training tracks for {name}."
+            else:
+                try:
+                    runs = [
+                        fit_and_time_classifier(models[name], subset_X, subset_y, Xte, yte, classes)
+                        for models in model_sets
+                    ]
+                except ValueError as exc:
+                    raise ValueError(f"{name} failed at {fraction:g} training fraction: {exc}") from exc
+                row.update({
+                    key: float(np.mean([run[key] for run in runs]))
+                    for key in metrics[:2]
+                })
+                row.update({
+                    key: float(np.median([run[key] for run in runs]))
+                    for key in metrics[2:]
+                })
+            rows.append(row)
+
+    return pd.DataFrame(rows)
