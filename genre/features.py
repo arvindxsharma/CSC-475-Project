@@ -48,6 +48,52 @@ def load_audio(path: str | Path, duration: float | None = 10.0) -> np.ndarray:
     return signal
 
 
+def augment_audio(
+    y: np.ndarray,
+    sr: float = SR,
+    *,
+    n_steps: float | None = None,
+    rate: float | None = None,
+) -> np.ndarray:
+    """Return a mono float32 copy with one pitch or tempo transformation.
+
+    Give either n_steps in semitones (preserves length) or a positive playback
+    rate (preserves pitch). The input samples and sample rate are preserved.
+    """
+    if (n_steps is None) == (rate is None):
+        raise ValueError("Specify exactly one of n_steps or rate.")
+    if isinstance(sr, bool) or not isinstance(sr, Real) or not isfinite(sr) or sr <= 0:
+        raise ValueError("sr must be a positive finite sample rate.")
+    if n_steps is not None and (
+        isinstance(n_steps, bool) or not isinstance(n_steps, Real) or not isfinite(n_steps)
+    ):
+        raise ValueError("n_steps must be a finite number of semitones.")
+    if rate is not None and (
+        isinstance(rate, bool) or not isinstance(rate, Real) or not isfinite(rate) or rate <= 0
+    ):
+        raise ValueError("rate must be a positive finite playback rate.")
+
+    signal = np.asarray(y)
+    if signal.ndim != 1 or not signal.size:
+        raise ValueError("y must be a nonempty mono signal.")
+    if not np.issubdtype(signal.dtype, np.number) or np.iscomplexobj(signal):
+        raise ValueError("y must contain real numeric samples.")
+    signal = signal.astype(np.float32)
+    if not np.isfinite(signal).all():
+        raise ValueError("y must contain only finite float32 samples.")
+
+    try:
+        if n_steps is not None:
+            augmented = librosa.effects.pitch_shift(signal, sr=float(sr), n_steps=float(n_steps))
+        else:
+            augmented = librosa.effects.time_stretch(signal, rate=float(rate))
+    except (ParameterError, OverflowError, ZeroDivisionError) as error:
+        raise ValueError(f"Could not augment audio: {error}") from error
+    if not augmented.size or not np.isfinite(augmented).all():
+        raise ValueError("Audio augmentation must produce nonempty, finite samples.")
+    return augmented
+
+
 def feature_names() -> list[str]:
     """Return the ordered column names for the 68 audio features.
 

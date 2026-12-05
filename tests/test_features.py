@@ -176,6 +176,62 @@ class SignalFeatureTests(unittest.TestCase):
                     features.features_from_signal(self.tone, sr=sr)
 
 
+class AudioAugmentationTests(unittest.TestCase):
+    def test_pitch_shifts_two_semitones_without_changing_length(self):
+        time = np.arange(features.SR) / features.SR
+        tone = (0.5 * np.sin(2 * np.pi * 440 * time)).astype(np.float32)
+        original = tone.copy()
+
+        for steps in (-2, 2):
+            with self.subTest(steps=steps):
+                result = features.augment_audio(tone, n_steps=steps)
+                self.assertEqual(result.shape, tone.shape)
+                self.assertEqual(result.dtype, np.float32)
+                self.assertTrue(np.isfinite(result).all())
+                frequencies = np.fft.rfftfreq(len(result), d=1 / features.SR)
+                spectrum = np.abs(np.fft.rfft(result * np.hanning(len(result))))
+                self.assertAlmostEqual(frequencies[spectrum.argmax()], 440 * 2 ** (steps / 12), delta=2)
+        np.testing.assert_array_equal(tone, original)
+
+    def test_time_stretches_at_both_rates_without_changing_pitch(self):
+        sr = 16000
+        time = np.arange(sr) / sr
+        tone = (0.5 * np.sin(2 * np.pi * 440 * time)).astype(np.float32)
+        original = tone.copy()
+
+        for rate in (0.9, 1.1):
+            with self.subTest(rate=rate):
+                result = features.augment_audio(tone, sr=sr, rate=rate)
+                self.assertEqual(len(result), round(len(tone) / rate))
+                self.assertEqual(result.dtype, np.float32)
+                self.assertTrue(np.isfinite(result).all())
+                frequencies = np.fft.rfftfreq(len(result), d=1 / sr)
+                spectrum = np.abs(np.fft.rfft(result * np.hanning(len(result))))
+                self.assertAlmostEqual(frequencies[spectrum.argmax()], 440, delta=2)
+        np.testing.assert_array_equal(tone, original)
+
+    def test_rejects_invalid_audio_and_ambiguous_transforms(self):
+        valid = np.zeros(2048, dtype=np.float32)
+        for kwargs, message in (
+            ({}, "exactly one"),
+            ({"n_steps": 2, "rate": 0.9}, "exactly one"),
+            ({"n_steps": float("nan")}, "n_steps"),
+            ({"n_steps": True}, "n_steps"),
+            ({"rate": 0}, "rate"),
+            ({"rate": -1}, "rate"),
+            ({"rate": float("inf")}, "rate"),
+            ({"rate": 1.1, "sr": 0}, "sr"),
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesRegex(ValueError, message):
+                    features.augment_audio(valid, **kwargs)
+
+        for signal in ([], [[0.5]], [np.nan], [1 + 1j], ["0.5"]):
+            with self.subTest(signal=signal):
+                with self.assertRaisesRegex(ValueError, "signal|samples"):
+                    features.augment_audio(signal, n_steps=2)
+
+
 class BatchFeatureTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
