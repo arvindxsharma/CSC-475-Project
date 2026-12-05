@@ -6,9 +6,10 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+import pandas as pd
 from streamlit.testing.v1 import AppTest
 
-from genre.experiments import compare_classifiers, split_ids
+from genre.experiments import compare_classifiers, run_scaling_experiment, split_ids
 
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -436,3 +437,66 @@ class GenrePanelTests(unittest.TestCase):
             self.app.dataframe[0].value.set_index("genre")["tracks"].to_dict(), {"blues": 1}
         )
         self.assertNotIn("genre_dataset", self.app.session_state)
+
+    def test_scaling_uses_baseline_split_and_keeps_results_on_rerun(self):
+        self.assertTrue(self.app.button(key="genre_run_scaling").disabled)
+        self.app.checkbox(key="genre_use_precomputed").check().run()
+        self.app.button(key="genre_load_dataset").click().run()
+        self.assertTrue(self.app.button(key="genre_run_scaling").disabled)
+        self.app.button(key="genre_run_baseline").click().run()
+        self.assertFalse(self.app.button(key="genre_run_scaling").disabled)
+        baseline = self.app.session_state["genre_baseline"]
+        data = self.app.session_state["genre_features"]["data"]
+        train, test = baseline["train_indices"], baseline["test_indices"]
+
+        with (
+            patch("genre.experiments.run_scaling_experiment", wraps=run_scaling_experiment) as scale,
+            patch("genre.experiments.split_ids", side_effect=AssertionError("Unexpected split")),
+        ):
+            self.app.button(key="genre_run_scaling").click().run(timeout=60)
+            scale.assert_called_once()
+            expected = (data["X"][train], data["y"][train], data["X"][test], data["y"][test])
+            for supplied, expected_array in zip(scale.call_args.args[:4], expected):
+                np.testing.assert_array_equal(supplied, expected_array)
+            self.assertEqual(scale.call_args.args[4], baseline["classes"])
+            self.assertEqual(scale.call_args.kwargs, {"seed": baseline["seed"]})
+            self.app.run()
+            scale.assert_called_once()
+
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.error)
+        table = self.app.dataframe[1].value
+        self.assertEqual(len(table), 20)
+        self.assertEqual(table["fraction"].unique().tolist(), [0.1, 0.25, 0.5, 1.0])
+        self.assertEqual(table["n_test"].unique().tolist(), [15])
+        skipped = table[table["error"].notna()]
+        self.assertEqual(skipped["classifier"].tolist(), ["k-NN (k=5)"])
+        self.assertIn("5 training tracks", skipped["error"].iloc[0])
+
+        self.app.button(key="genre_run_baseline").click().run()
+        self.assertEqual(len(self.app.dataframe), 1)
+        self.assertNotIn("genre_scaling", self.app.session_state)
+
+    def test_failed_scaling_retry_clears_previous_results(self):
+        self.app.checkbox(key="genre_use_precomputed").check().run()
+        self.app.button(key="genre_load_dataset").click().run()
+        self.app.button(key="genre_run_baseline").click().run()
+
+        metrics = pd.DataFrame([{
+            "classifier": "Naive Bayes", "fraction": 1.0, "n_train": 45, "n_test": 15,
+            "accuracy": 0.8, "macro_f1": 0.8, "train_s": 0.02, "predict_s": 0.003,
+            "predict_ms_per_track": 0.2, "error": None,
+        }])
+        with patch("genre.experiments.run_scaling_experiment", return_value=metrics):
+            self.app.button(key="genre_run_scaling").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertIn("genre_scaling", self.app.session_state)
+
+        with patch("genre.experiments.run_scaling_experiment", side_effect=ValueError("Invalid run")):
+            self.app.button(key="genre_run_scaling").click().run()
+
+        self.assertFalse(self.app.exception)
+        self.assertIn("Invalid run", self.app.error[0].value)
+        self.assertEqual(len(self.app.dataframe), 1)
+        self.assertIn("genre_baseline", self.app.session_state)
+        self.assertNotIn("genre_scaling", self.app.session_state)

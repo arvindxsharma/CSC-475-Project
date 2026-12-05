@@ -7,7 +7,12 @@ import streamlit as st
 
 from genre.data import load_music4all
 from genre.dataset import build_feature_dataset, load_feature_dataset
-from genre.experiments import compare_classifiers, run_naive_bayes, split_ids
+from genre.experiments import (
+    compare_classifiers,
+    run_naive_bayes,
+    run_scaling_experiment,
+    split_ids,
+)
 from genre.plots import confusion_grid
 
 
@@ -263,6 +268,60 @@ def render_comparison_panel() -> None:
         st.pyplot(confusion_grid(comparison["cms"], classes))
 
 
+def render_scaling_panel() -> None:
+    """Benchmark training sizes on the baseline's fixed test tracks."""
+    st.markdown("#### 5. Compare training sizes")
+    features = st.session_state.get("genre_features")
+    baseline = st.session_state.get("genre_baseline")
+    ready = features is not None and baseline is not None
+    scaling = st.session_state.get("genre_scaling")
+    if scaling is not None and (not ready or scaling["baseline"] is not baseline):
+        st.session_state.pop("genre_scaling")
+        scaling = None
+
+    run_requested = st.button("Run scaling experiment", key="genre_run_scaling", disabled=not ready)
+    if not ready:
+        st.caption("Run Naive Bayes to set the train and test split for the scaling experiment.")
+        return
+
+    if run_requested:
+        st.session_state.pop("genre_scaling", None)
+        data = features["data"]
+        X, y = data["X"], data["y"]
+        train, test = baseline["train_indices"], baseline["test_indices"]
+        try:
+            with st.spinner("Comparing classifiers across training sizes..."):
+                metrics = run_scaling_experiment(
+                    X[train], y[train], X[test], y[test], baseline["classes"], seed=baseline["seed"]
+                )
+        except ValueError as exc:
+            st.error(f"Could not run the scaling experiment. {exc}")
+            return
+        scaling = {"baseline": baseline, "metrics": metrics}
+        st.session_state["genre_scaling"] = scaling
+
+    if scaling is not None:
+        st.caption("Every run uses the same test tracks. Times are medians over three runs.")
+        st.dataframe(
+            scaling["metrics"],
+            hide_index=True,
+            column_config={
+                "classifier": "Classifier",
+                "fraction": st.column_config.NumberColumn("Training fraction", format="percent"),
+                "n_train": "Training tracks",
+                "n_test": "Test tracks",
+                "accuracy": st.column_config.NumberColumn("Accuracy", format="%.3f"),
+                "macro_f1": st.column_config.NumberColumn("Macro F1", format="%.3f"),
+                "train_s": st.column_config.NumberColumn("Training (s)", format="%.4f"),
+                "predict_s": st.column_config.NumberColumn("Prediction (s)", format="%.4f"),
+                "predict_ms_per_track": st.column_config.NumberColumn(
+                    "Prediction per track (ms)", format="%.3f"
+                ),
+                "error": "Skip reason",
+            },
+        )
+
+
 st.set_page_config(page_title="AI Piano Composer & Genre Lab", layout="wide")
 st.title("AI Classical Piano Composer")
 
@@ -278,3 +337,4 @@ with genre_tab:
         render_feature_panel()
     render_baseline_panel()
     render_comparison_panel()
+    render_scaling_panel()
