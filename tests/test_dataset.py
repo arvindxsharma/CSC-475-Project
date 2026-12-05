@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 from zipfile import ZipFile
 
 import numpy as np
@@ -145,6 +145,92 @@ class FeatureDatasetTests(unittest.TestCase):
         full = build_feature_dataset(frame, duration=None)
         rms = feature_names().index("rms_mean")
         self.assertGreater(full["X"][0, rms], short["X"][0, rms] + 0.15)
+
+
+class AugmentedFeatureTests(unittest.TestCase):
+    def test_builds_both_feature_groups_from_training_ids_in_requested_order(self):
+        frame = pd.DataFrame([
+            {"id": "0001", "path": "jazz.wav", "genre": "jazz"},
+            {"id": "0002", "path": "held-out.wav", "genre": "pop"},
+            {"id": "0003", "path": "rock.wav", "genre": "rock"},
+        ], index=[3, 8, 3])
+        original = frame.copy()
+        names = feature_names()
+
+        with (
+            patch.object(dataset_module, "load_audio", side_effect=[np.array([3]), np.array([1])]) as load,
+            patch.object(dataset_module, "augment_audio", side_effect=[
+                np.array([i]) for i in range(8)
+            ]) as augment,
+            patch.object(dataset_module, "features_from_signal", side_effect=lambda signal: np.full(
+                len(names), signal[0], dtype=np.float32
+            )),
+        ):
+            result = dataset_module.build_augmented_features(
+                frame, np.array(["0003", "0001"]), duration=2.5
+            )
+
+        self.assertEqual(load.call_args_list, [call("rock.wav", duration=2.5), call("jazz.wav", duration=2.5)])
+        self.assertEqual([args.kwargs for args in augment.call_args_list], [
+            {"n_steps": -2}, {"n_steps": 2}, {"rate": 0.9}, {"rate": 1.1},
+        ] * 2)
+        self.assertEqual(result["feature_names"], names)
+        self.assertEqual(result["failures"], [])
+        for group, variants, values in (
+            ("pitch", ["pitch_-2", "pitch_+2"], [0, 1, 4, 5]),
+            ("time", ["time_0.9", "time_1.1"], [2, 3, 6, 7]),
+        ):
+            with self.subTest(group=group):
+                rows = result[group]
+                self.assertEqual(rows["X"].shape, (4, len(names)))
+                self.assertEqual(rows["X"].dtype, np.float32)
+                np.testing.assert_array_equal(rows["X"][:, 0], values)
+                self.assertEqual(rows["ids"].tolist(), ["0003", "0003", "0001", "0001"])
+                self.assertEqual(rows["y"].tolist(), ["rock", "rock", "jazz", "jazz"])
+                self.assertEqual(rows["transforms"].tolist(), variants * 2)
+        assert_frame_equal(frame, original)
+
+    def test_missing_audio_and_failed_transform_preserve_successful_rows(self):
+        frame = pd.DataFrame([
+            {"id": "missing", "path": "missing.wav", "genre": "pop"},
+            {"id": "0003", "path": "rock.wav", "genre": "rock"},
+        ])
+        signal = np.zeros(2048, dtype=np.float32)
+        with (
+            patch.object(dataset_module, "load_audio", side_effect=[FileNotFoundError("missing"), signal]),
+            patch.object(dataset_module, "augment_audio", side_effect=[
+                ValueError("pitch transform failed"), signal, signal, signal,
+            ]),
+            patch.object(dataset_module, "features_from_signal", return_value=np.zeros(68, dtype=np.float32)),
+        ):
+            result = dataset_module.build_augmented_features(frame, ["missing", "0003"])
+
+        self.assertEqual(
+            [(row["id"], row["transform"], row["error"]) for row in result["failures"]],
+            [("missing", "load", "missing"), ("0003", "pitch_-2", "pitch transform failed")],
+        )
+        self.assertEqual(result["pitch"]["ids"].tolist(), ["0003"])
+        self.assertEqual(result["pitch"]["transforms"].tolist(), ["pitch_+2"])
+        self.assertEqual(result["time"]["y"].tolist(), ["rock", "rock"])
+
+    def test_metadata_errors_are_reported_before_loading_audio(self):
+        frame = pd.DataFrame([{"id": "0001", "path": "jazz.wav", "genre": "jazz"}])
+        with patch.object(dataset_module, "load_audio") as load:
+            with self.assertRaisesRegex(ValueError, "unknown"):
+                dataset_module.build_augmented_features(frame, ["0001", "unknown"])
+            with self.assertRaisesRegex(ValueError, "unique"):
+                dataset_module.build_augmented_features(frame, ["0001", "0001"])
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                dataset_module.build_augmented_features(pd.concat([frame, frame]), ["0001"])
+            with self.assertRaisesRegex(ValueError, "duration"):
+                dataset_module.build_augmented_features(frame, [], duration=0)
+            empty = dataset_module.build_augmented_features(frame, [])
+            load.assert_not_called()
+
+        for group in ("pitch", "time"):
+            self.assertEqual(empty[group]["X"].shape, (0, 68))
+            self.assertEqual(empty[group]["ids"].dtype.kind, "U")
+        self.assertEqual(empty["failures"], [])
 
 
 class FeatureDatasetSaveTests(unittest.TestCase):

@@ -3,17 +3,19 @@
 import json
 import os
 import tempfile
+from collections.abc import Iterable
 from math import isfinite
 from numbers import Real
 from pathlib import Path
 from zipfile import BadZipFile
 from zlib import error as ZlibError
 
+from librosa.util.exceptions import ParameterError
 import numpy as np
 from numpy.lib.npyio import NpzFile
 import pandas as pd
 
-from .features import extract_features, feature_names
+from .features import augment_audio, extract_features, feature_names, features_from_signal, load_audio
 
 
 def build_feature_dataset(df: pd.DataFrame, duration: float | None = 10.0) -> dict:
@@ -63,6 +65,83 @@ def build_feature_dataset(df: pd.DataFrame, duration: float | None = 10.0) -> di
         "feature_names": names,
         "failures": failures,
     }
+
+
+def build_augmented_features(
+    df: pd.DataFrame, train_ids: Iterable[str], duration: float | None = 10.0,
+) -> dict:
+    """Extract PI5 variants for the original IDs in the training split.
+
+    Return pitch and time groups with aligned X, ids, y, and transforms.
+    IDs identify the source tracks and repeat across variants. Decode each
+    training track once, and record failed loads or variants in failures.
+    """
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError("df must be a pandas DataFrame.")
+    if not df.columns.is_unique or not {"id", "path", "genre"}.issubset(df.columns):
+        raise ValueError("df must contain unique columns named id, path, and genre.")
+    if df["id"].duplicated().any():
+        raise ValueError("Duplicate song IDs found in df.")
+    if duration is not None and (
+        isinstance(duration, bool) or not isinstance(duration, Real)
+        or not isfinite(duration) or duration <= 0
+    ):
+        raise ValueError("duration must be a positive finite number or None.")
+
+    if isinstance(train_ids, (str, bytes)):
+        raise TypeError("train_ids must be an iterable of track IDs.")
+    train_ids = list(train_ids)
+    if any(not isinstance(track_id, str) or not track_id.strip() for track_id in train_ids):
+        raise ValueError("train_ids must contain nonblank strings.")
+    if len(set(train_ids)) != len(train_ids):
+        raise ValueError("train_ids must contain unique track IDs.")
+
+    metadata = df.set_index("id")
+    unknown = set(train_ids).difference(metadata.index)
+    if unknown:
+        raise ValueError(f"train_ids contains unknown track IDs: {sorted(unknown)}")
+    selected = metadata.loc[train_ids, ["path", "genre"]]
+    if any(
+        not isinstance(path, (str, Path)) or not str(path).strip()
+        for path in selected["path"]
+    ):
+        raise ValueError("Training paths must be nonblank strings or Path objects.")
+    if any(not isinstance(genre, str) or not genre.strip() for genre in selected["genre"]):
+        raise ValueError("Training genre labels must be nonblank strings.")
+
+    variants = {
+        "pitch": [("pitch_-2", {"n_steps": -2}), ("pitch_+2", {"n_steps": 2})],
+        "time": [("time_0.9", {"rate": 0.9}), ("time_1.1", {"rate": 1.1})],
+    }
+    groups = {kind: {"X": [], "ids": [], "y": [], "transforms": []} for kind in variants}
+    failures = []
+    for track_id, path, genre in selected.itertuples(name=None):
+        source = {"id": track_id, "path": str(path)}
+        try:
+            signal = load_audio(path, duration=duration)
+        except (OSError, ValueError) as error:
+            failures.append({**source, "transform": "load", "error": str(error)})
+            continue
+
+        for kind, transformations in variants.items():
+            group = groups[kind]
+            for transform, settings in transformations:
+                try:
+                    features = features_from_signal(augment_audio(signal, **settings))
+                except (ValueError, ParameterError) as error:
+                    failures.append({**source, "transform": transform, "error": str(error)})
+                    continue
+                group["X"].append(features)
+                group["ids"].append(track_id)
+                group["y"].append(genre)
+                group["transforms"].append(transform)
+
+    names = feature_names()
+    for group in groups.values():
+        group["X"] = np.asarray(group["X"], dtype=np.float32).reshape(-1, len(names))
+        for key in ("ids", "y", "transforms"):
+            group[key] = np.asarray(group[key], dtype=str)
+    return {**groups, "feature_names": names, "failures": failures}
 
 
 def save_feature_dataset(dataset: dict, path: str | Path) -> Path:
