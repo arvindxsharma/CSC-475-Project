@@ -1,6 +1,7 @@
 """Tests for the genre classification experiment setup."""
 
 import unittest
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 import pandas as pd
@@ -12,6 +13,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
+from genre import experiments
 from genre.experiments import (
     build_naive_bayes,
     compare_classifiers,
@@ -251,3 +253,35 @@ class CompareClassifiersTests(unittest.TestCase):
             compare_classifiers(
                 train, train_labels, test, ["jazz", "rock"], ["rock", "jazz"]
             )
+
+
+class FitAndTimeClassifierTests(unittest.TestCase):
+    def test_times_fit_and_predict_separately_and_scores_held_out_tracks(self):
+        train = [[0.0], [1.0], [5.0], [6.0]]
+        train_labels = ["jazz", "jazz", "rock", "rock"]
+        test = [[1.5], [5.5]]
+        test_labels = ["jazz", "rock"]
+        model = Mock(spec=Pipeline)
+        model.predict.return_value = ["jazz", "jazz"]
+        clock = Mock(side_effect=[1.0, 1.25, 2.0, 2.125])
+        steps = Mock()
+        steps.attach_mock(clock, "clock")
+        steps.attach_mock(model, "model")
+
+        with patch.object(experiments, "perf_counter", clock, create=True):
+            result = experiments.fit_and_time_classifier(
+                model, train, train_labels, test, test_labels, ["rock", "jazz"]
+            )
+
+        self.assertEqual(
+            steps.mock_calls,
+            [call.clock(), call.model.fit(train, train_labels), call.clock(),
+             call.clock(), call.model.predict(test), call.clock()],
+        )
+        self.assertEqual(result["train_s"], 0.25)
+        self.assertEqual(result["predict_s"], 0.125)
+        self.assertEqual(result["predict_ms_per_track"], 62.5)
+        self.assertEqual(result["accuracy"], 0.5)
+        self.assertAlmostEqual(result["macro_f1"], 1 / 3)
+        np.testing.assert_array_equal(result["confusion_matrix"], [[0, 1], [0, 1]])
+        np.testing.assert_array_equal(result["predictions"], ["jazz", "jazz"])

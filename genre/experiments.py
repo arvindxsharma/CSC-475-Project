@@ -1,5 +1,7 @@
 """Train/test splitting and evaluation for genre classification."""
 
+from time import perf_counter
+
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
@@ -133,3 +135,27 @@ def compare_classifiers(
         predictions[name] = result["predictions"]
 
     return pd.DataFrame(rows), confusion_matrices, predictions
+
+
+def fit_and_time_classifier(model: Pipeline, Xtr, ytr, Xte, yte, classes) -> dict:
+    """Measure one pipeline's fit and prediction times and score its predictions.
+
+    Pass an unfitted estimator. Timings include pipeline preprocessing and
+    cover only the fit and predict calls. Prediction time per track is the
+    batch prediction time divided by the number of test tracks.
+    """
+    start = perf_counter()
+    model.fit(Xtr, ytr)
+    train_s = perf_counter() - start
+
+    start = perf_counter()
+    predicted = model.predict(Xte)
+    predict_s = perf_counter() - start
+
+    result = evaluate_predictions(yte, predicted, classes)
+    return {
+        **result,
+        "train_s": train_s,
+        "predict_s": predict_s,
+        "predict_ms_per_track": 1000 * predict_s / len(result["predictions"]),
+    }
