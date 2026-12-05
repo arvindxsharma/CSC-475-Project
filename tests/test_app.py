@@ -465,7 +465,15 @@ class GenrePanelTests(unittest.TestCase):
 
         self.assertFalse(self.app.exception)
         self.assertFalse(self.app.error)
-        table = self.app.dataframe[1].value
+        html = self.app.get("html")[0].proto.body
+        self.assertLess(html.index('scope="col">Training fraction'), html.index('scope="col">Classifier'))
+        self.assertEqual(html.count('scope="rowgroup" rowspan="5"'), 4)
+        for percent in ("10%", "25%", "50%", "100%"):
+            self.assertEqual(html.count(f'>{percent}</th>'), 1)
+        self.assertEqual(html.count('scope="row">'), 20)
+        self.assertIn("Need at least 5 training tracks", html)
+
+        table = self.app.session_state["genre_scaling"]["metrics"]
         self.assertEqual(len(table), 20)
         self.assertEqual(table["fraction"].unique().tolist(), [0.1, 0.25, 0.5, 1.0])
         self.assertEqual(table["n_test"].unique().tolist(), [15])
@@ -475,6 +483,7 @@ class GenrePanelTests(unittest.TestCase):
 
         self.app.button(key="genre_run_baseline").click().run()
         self.assertEqual(len(self.app.dataframe), 1)
+        self.assertFalse(self.app.get("html"))
         self.assertNotIn("genre_scaling", self.app.session_state)
 
     def test_failed_scaling_retry_clears_previous_results(self):

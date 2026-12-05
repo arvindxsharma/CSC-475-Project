@@ -1,5 +1,6 @@
 """Streamlit app for the AI Classical Piano Composer project."""
 
+from html import escape
 from pathlib import Path
 
 import pandas as pd
@@ -302,23 +303,66 @@ def render_scaling_panel() -> None:
 
     if scaling is not None:
         st.caption("Every run uses the same test tracks. Times are medians over three runs.")
-        st.dataframe(
-            scaling["metrics"],
-            hide_index=True,
-            column_config={
-                "classifier": "Classifier",
-                "fraction": st.column_config.NumberColumn("Training fraction", format="percent"),
-                "n_train": "Training tracks",
-                "n_test": "Test tracks",
-                "accuracy": st.column_config.NumberColumn("Accuracy", format="%.3f"),
-                "macro_f1": st.column_config.NumberColumn("Macro F1", format="%.3f"),
-                "train_s": st.column_config.NumberColumn("Training (s)", format="%.4f"),
-                "predict_s": st.column_config.NumberColumn("Prediction (s)", format="%.4f"),
-                "predict_ms_per_track": st.column_config.NumberColumn(
-                    "Prediction per track (ms)", format="%.3f"
-                ),
-                "error": "Skip reason",
-            },
+        metrics = scaling["metrics"]
+        numeric_columns = {
+            "n_train": ("Training tracks", ",d"),
+            "n_test": ("Test tracks", ",d"),
+            "accuracy": ("Accuracy", ".3f"),
+            "macro_f1": ("Macro F1", ".3f"),
+            "train_s": ("Training (s)", ".4f"),
+            "predict_s": ("Prediction (s)", ".4f"),
+            "predict_ms_per_track": ("Prediction per track (ms)", ".3f"),
+        }
+        headers = ["Training fraction", "Classifier"]
+        headers.extend(label for label, _ in numeric_columns.values())
+        headers.append("Skip reason")
+        cells = ['<thead><tr>']
+        cells.extend(f'<th scope="col">{label}</th>' for label in headers)
+        cells.append("</tr></thead>")
+
+        for fraction, group in metrics.groupby("fraction", sort=False):
+            cells.append("<tbody>")
+            for row_index, row in enumerate(group.itertuples(index=False)):
+                cells.append("<tr>")
+                if row_index == 0:
+                    cells.append(
+                        f'<th scope="rowgroup" rowspan="{len(group)}">{fraction:.0%}</th>'
+                    )
+                cells.append(f'<th scope="row">{escape(row.classifier)}</th>')
+                for column, (_, spec) in numeric_columns.items():
+                    value = getattr(row, column)
+                    formatted = format(value, spec) if pd.notna(value) else "—"
+                    cells.append(f'<td class="scaling-number">{formatted}</td>')
+                reason = escape(row.error) if pd.notna(row.error) else ""
+                cells.append(f"<td>{reason}</td></tr>")
+            cells.append("</tbody>")
+
+        table_body = "".join(cells)
+        st.html(
+            f"""
+            <style>
+            .genre-scaling-table {{ overflow-x: auto; }}
+            .genre-scaling-table table {{ width: 100%; border-collapse: collapse; font-size: 0.875rem; }}
+            .genre-scaling-table th, .genre-scaling-table td {{
+                padding: 0.45rem 0.65rem;
+                border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+                text-align: left;
+                white-space: nowrap;
+            }}
+            .genre-scaling-table thead, .genre-scaling-table th[scope="rowgroup"] {{
+                background: color-mix(in srgb, currentColor 7%, transparent);
+            }}
+            .genre-scaling-table th[scope="rowgroup"] {{ vertical-align: middle; }}
+            .genre-scaling-table th[scope="row"] {{ font-weight: normal; }}
+            .genre-scaling-table .scaling-number {{
+                text-align: right;
+                font-variant-numeric: tabular-nums;
+            }}
+            </style>
+            <div class="genre-scaling-table" role="region" aria-label="Training size results" tabindex="0">
+                <table>{table_body}</table>
+            </div>
+            """
         )
 
 
