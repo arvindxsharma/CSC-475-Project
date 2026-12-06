@@ -509,3 +509,95 @@ class GenrePanelTests(unittest.TestCase):
         self.assertEqual(len(self.app.dataframe), 1)
         self.assertIn("genre_baseline", self.app.session_state)
         self.assertNotIn("genre_scaling", self.app.session_state)
+
+    def test_augmentation_requires_local_audio_and_reuses_the_baseline_split(self):
+        self.assertTrue(self.app.button(key="genre_run_augmentation").disabled)
+        self.app.checkbox(key="genre_use_precomputed").check().run()
+        self.app.button(key="genre_load_dataset").click().run()
+        self.app.button(key="genre_run_baseline").click().run()
+        self.assertTrue(self.app.button(key="genre_run_augmentation").disabled)
+        self.assertTrue(any("local Music4All audio" in item.value for item in self.app.caption))
+
+        ids = ["001", "002", "003", "005", "006", "007", "008", "009"]
+        labels = ["rock", "jazz", "rock", "jazz"] * 2
+        (self.root / "id_genres.csv").write_text(
+            "id\tgenres\n" + "".join(f"{track_id}\t{label}\n" for track_id, label in zip(ids, labels)),
+            encoding="utf-8",
+        )
+        for track_id in ids[4:]:
+            (self.root / "audios" / f"{track_id}.mp3").touch()
+        self.app.checkbox(key="genre_use_precomputed").uncheck().run()
+        self.load_fixture()
+        data = {
+            "X": np.arange(8, dtype=np.float32).reshape(-1, 1),
+            "y": np.array(labels),
+            "ids": np.array(ids),
+            "failures": [],
+        }
+        self.app.number_input(key="genre_feature_duration").set_value(2.5).run()
+        with patch("genre.dataset.build_feature_dataset", return_value=data):
+            self.app.button(key="genre_extract_features").click().run()
+        self.assertTrue(self.app.button(key="genre_run_augmentation").disabled)
+        self.app.button(key="genre_run_baseline").click().run()
+        self.assertFalse(self.app.button(key="genre_run_augmentation").disabled)
+        baseline = self.app.session_state["genre_baseline"]
+        train, test = baseline["train_indices"], baseline["test_indices"]
+        variants = {"failures": [{
+            "id": ids[train[0]], "path": "audio.mp3", "transform": "time_0.9", "error": "Failed",
+        }]}
+        metrics = pd.DataFrame({
+            "augmentation": ["none", "pitch", "time", "pitch+time"],
+            "classifier": ["Naive Bayes"] * 4,
+            "n_test": [len(test)] * 4,
+        })
+
+        with (
+            patch("genre.dataset.build_augmented_features", return_value=variants) as build,
+            patch("genre.experiments.run_augmentation_experiment", return_value=metrics) as compare,
+            patch("genre.experiments.split_ids", side_effect=AssertionError("Unexpected split")),
+        ):
+            self.app.button(key="genre_run_augmentation").click().run()
+            build.assert_called_once()
+            self.assertIs(build.call_args.args[0], self.app.session_state["genre_dataset"])
+            np.testing.assert_array_equal(build.call_args.args[1], data["ids"][train])
+            self.assertEqual(build.call_args.kwargs, {"duration": 2.5})
+            compare.assert_called_once()
+            for actual, expected in zip(compare.call_args.args[:4], (
+                data["X"][train], data["y"][train], data["X"][test], data["y"][test],
+            )):
+                np.testing.assert_array_equal(actual, expected)
+            self.assertEqual(compare.call_args.args[4], baseline["classes"])
+            self.assertIs(compare.call_args.args[5], variants)
+            np.testing.assert_array_equal(compare.call_args.kwargs["train_ids"], data["ids"][train])
+            np.testing.assert_array_equal(compare.call_args.kwargs["test_ids"], data["ids"][test])
+            self.assertEqual(compare.call_args.kwargs["seed"], baseline["seed"])
+            self.app.run()
+            build.assert_called_once()
+            compare.assert_called_once()
+
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.error)
+        self.assertEqual(
+            self.app.dataframe[1].value["augmentation"].tolist(),
+            ["Original only", "Pitch shift", "Time stretch", "Pitch shift + time stretch"],
+        )
+        self.assertEqual(self.app.dataframe[2].value["transform"].tolist(), ["time_0.9"])
+        self.assertIn("Failed audio loads or transformations: 1", self.app.warning[0].value)
+
+        with patch("genre.dataset.build_augmented_features", side_effect=ValueError("Invalid tracks")):
+            self.app.button(key="genre_run_augmentation").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertIn("Invalid tracks", self.app.error[0].value)
+        self.assertNotIn("genre_augmentation", self.app.session_state)
+        self.assertEqual(len(self.app.dataframe), 1)
+
+        with (
+            patch("genre.dataset.build_augmented_features", return_value=variants),
+            patch("genre.experiments.run_augmentation_experiment", return_value=metrics),
+        ):
+            self.app.button(key="genre_run_augmentation").click().run()
+        self.assertIn("genre_augmentation", self.app.session_state)
+        self.app.number_input(key="genre_feature_duration").set_value(5.0).run()
+        self.assertTrue(self.app.button(key="genre_run_augmentation").disabled)
+        self.assertNotIn("genre_augmentation", self.app.session_state)
+        self.assertEqual(len(self.app.dataframe), 1)

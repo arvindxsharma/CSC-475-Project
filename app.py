@@ -7,9 +7,10 @@ import pandas as pd
 import streamlit as st
 
 from genre.data import load_music4all
-from genre.dataset import build_feature_dataset, load_feature_dataset
+from genre.dataset import build_augmented_features, build_feature_dataset, load_feature_dataset
 from genre.experiments import (
     compare_classifiers,
+    run_augmentation_experiment,
     run_naive_bayes,
     run_scaling_experiment,
     split_ids,
@@ -366,6 +367,82 @@ def render_scaling_panel() -> None:
         )
 
 
+def render_augmentation_panel() -> None:
+    """Compare training-only audio augmentation on the baseline's test split."""
+    st.markdown("#### 6. Compare audio augmentation")
+    dataset = st.session_state.get("genre_dataset")
+    features = st.session_state.get("genre_features")
+    baseline = st.session_state.get("genre_baseline")
+    ready = dataset is not None and features is not None and baseline is not None
+    augmentation = st.session_state.get("genre_augmentation")
+    if augmentation is not None and (not ready or augmentation["baseline"] is not baseline):
+        st.session_state.pop("genre_augmentation")
+        augmentation = None
+
+    run_requested = st.button(
+        "Run augmentation experiment", key="genre_run_augmentation", disabled=not ready
+    )
+    if dataset is None:
+        st.caption("Load local Music4All audio to run augmentation.")
+        return
+    if not ready:
+        st.caption("Extract features and run Naive Bayes to set the train and test split.")
+        return
+
+    if run_requested:
+        st.session_state.pop("genre_augmentation", None)
+        data = features["data"]
+        X, y, ids = data["X"], data["y"], data["ids"]
+        train, test = baseline["train_indices"], baseline["test_indices"]
+        train_ids, test_ids = ids[train], ids[test]
+        try:
+            with st.spinner("Augmenting training audio and comparing classifiers..."):
+                variants = build_augmented_features(dataset, train_ids, duration=features["duration"])
+                metrics = run_augmentation_experiment(
+                    X[train], y[train], X[test], y[test], baseline["classes"], variants,
+                    train_ids=train_ids, test_ids=test_ids, seed=baseline["seed"],
+                )
+        except (OSError, ValueError) as error:
+            st.error(f"Could not run the augmentation experiment. {error}")
+            return
+        augmentation = {"baseline": baseline, "metrics": metrics, "failures": variants["failures"]}
+        st.session_state["genre_augmentation"] = augmentation
+
+    if augmentation is not None:
+        st.caption("Only training tracks are augmented. Every condition uses the same original test tracks.")
+        condition_names = {
+            "none": "Original only",
+            "pitch": "Pitch shift",
+            "time": "Time stretch",
+            "pitch+time": "Pitch shift + time stretch",
+        }
+        metrics = augmentation["metrics"]
+        st.dataframe(
+            metrics.assign(augmentation=metrics["augmentation"].map(condition_names)),
+            hide_index=True,
+            column_config={
+                "augmentation": "Training condition",
+                "classifier": "Classifier",
+                "n_train": "Training rows",
+                "n_augmented": "Augmented rows",
+                "n_test": "Test tracks",
+                "accuracy": st.column_config.NumberColumn("Accuracy", format="%.3f"),
+                "macro_f1": st.column_config.NumberColumn("Macro F1", format="%.3f"),
+                "train_s": st.column_config.NumberColumn("Training (s)", format="%.4f"),
+                "predict_s": st.column_config.NumberColumn("Prediction (s)", format="%.4f"),
+                "predict_ms_per_track": st.column_config.NumberColumn(
+                    "Prediction per track (ms)", format="%.3f"
+                ),
+                "error": "Skip reason",
+            },
+        )
+        failures = augmentation["failures"]
+        if failures:
+            st.warning(f"Failed audio loads or transformations: {len(failures):,}.")
+            with st.expander("Show failed audio and transformations"):
+                st.dataframe(failures, column_order=("id", "transform", "path", "error"), hide_index=True)
+
+
 st.set_page_config(page_title="AI Piano Composer & Genre Lab", layout="wide")
 st.title("AI Classical Piano Composer")
 
@@ -382,3 +459,4 @@ with genre_tab:
     render_baseline_panel()
     render_comparison_panel()
     render_scaling_panel()
+    render_augmentation_panel()
