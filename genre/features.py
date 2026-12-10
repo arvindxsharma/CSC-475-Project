@@ -84,8 +84,10 @@ def augment_audio(
 
     try:
         if n_steps is not None:
+            # ADD : change pitch(freq)
             augmented = librosa.effects.pitch_shift(signal, sr=float(sr), n_steps=float(n_steps))
         else:
+            # ADD : change playing speed
             augmented = librosa.effects.time_stretch(signal, rate=float(rate))
     except (ParameterError, OverflowError, ZeroDivisionError) as error:
         raise ValueError(f"Could not augment audio: {error}") from error

@@ -75,7 +75,9 @@ class GenrePanelTests(unittest.TestCase):
         for key in ("genre_features", "genre_baseline", "genre_comparison"):
             self.app.session_state[key] = "old result"
 
-        self.app.number_input(key="genre_per_genre_limit").set_value(1).run()
+        track_limit = self.app.number_input(key="genre_per_genre_limit")
+        self.assertEqual(track_limit.min, 2)
+        track_limit.set_value(2).run()
 
         self.assertFalse(self.app.exception)
         self.assertEqual(
@@ -93,7 +95,7 @@ class GenrePanelTests(unittest.TestCase):
         self.assertFalse(self.app.exception)
         self.assertEqual(
             self.app.session_state["genre_dataset"]["genre"].value_counts().to_dict(),
-            {"jazz": 1, "rock": 1},
+            {"jazz": 2, "rock": 2},
         )
 
     def test_failed_reload_discards_previous_dataset(self):
@@ -115,6 +117,19 @@ class GenrePanelTests(unittest.TestCase):
         self.assertFalse(self.app.exception)
         self.assertIn("matching audio", self.app.warning[0].value)
         self.assertNotIn("genre_dataset", self.app.session_state)
+
+    def test_reports_when_all_available_genres_have_one_track(self):
+        (self.root / "id_genres.csv").write_text(
+            "id\tgenres\n001\tRock\n002\tJazz\n004\tJazz\n", encoding="utf-8"
+        )
+
+        self.load_fixture()
+
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.error)
+        self.assertIn("at least two tracks", self.app.warning[0].value)
+        self.assertNotIn("genre_dataset", self.app.session_state)
+        self.assertTrue(self.app.button(key="genre_extract_features").disabled)
 
     def test_extract_button_requires_loaded_dataset(self):
         self.assertTrue(self.app.button(key="genre_extract_features").disabled)
@@ -409,19 +424,19 @@ class GenrePanelTests(unittest.TestCase):
         self.assertNotIn("genre_features", self.app.session_state)
 
 
-    def test_local_sampling_can_pick_rare_genre_and_keeps_all_its_tracks(self):
+    def test_local_sampling_excludes_single_track_genres_before_sampling(self):
         root = self.root
         rows = ["id\tgenres"]
-        for label, count in (("blues", 1), ("rock", 8)):
+        for label, count in (("blues", 1), ("jazz", 2), ("rock", 8)):
             for index in range(count):
                 track_id = f"{label}-{index}"
                 rows.append(f"{track_id}\t{label}")
                 (root / "audios" / f"{track_id}.mp3").touch()
-        rows.append("no-audio\tpop")
+        rows.append("no-audio\tblues")
         (root / "id_genres.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
         self.app.number_input(key="genre_top_k").set_value(1)
         self.app.number_input(key="genre_per_genre_limit").set_value(3)
-        for seed, genre, tracks in ((1, "blues", 1), (0, "rock", 3), (1, "blues", 1)):
+        for seed, genre, tracks in ((1, "jazz", 2), (0, "rock", 3), (1, "jazz", 2)):
             self.app.number_input(key="genre_seed").set_value(seed)
             self.load_fixture()
             self.assertFalse(self.app.exception)
@@ -434,7 +449,7 @@ class GenrePanelTests(unittest.TestCase):
 
         self.app.number_input(key="genre_seed").set_value(2).run()
         self.assertEqual(
-            self.app.dataframe[0].value.set_index("genre")["tracks"].to_dict(), {"blues": 1}
+            self.app.dataframe[0].value.set_index("genre")["tracks"].to_dict(), {"jazz": 2}
         )
         self.assertNotIn("genre_dataset", self.app.session_state)
 

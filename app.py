@@ -44,7 +44,7 @@ def render_dataset_panel() -> None:
         "Genres to sample", min_value=1, value=3, key="genre_top_k", disabled=use_precomputed
     )
     per_genre_limit = limit_column.number_input(
-        "Tracks per genre (max)", min_value=1, value=20, key="genre_per_genre_limit",
+        "Tracks per genre (max)", min_value=2, value=20, key="genre_per_genre_limit",
         disabled=use_precomputed,
     )
     seed = seed_column.number_input(
@@ -95,7 +95,12 @@ def render_dataset_panel() -> None:
                     st.warning("No tracks with matching audio were found.")
                     return
 
-                genres = pd.Series(sorted(available["genre"].unique()))
+                genre_counts = available["genre"].value_counts()
+                genres = pd.Series(sorted(genre_counts[genre_counts >= 2].index))
+                if genres.empty:
+                    st.warning("No genres have at least two tracks with matching audio.")
+                    return
+
                 selected_genres = genres.sample(n=min(top_k, len(genres)), random_state=seed)
                 selected_tracks = available[available["genre"].isin(selected_genres)]
                 dataset = pd.concat([
