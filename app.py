@@ -1,11 +1,16 @@
-"""Streamlit app for the AI Classical Piano Composer project."""
+"""Streamlit app: AI Classical Piano Composer + Music4All genre-classification lab."""
 
+import tempfile
 from html import escape
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
+from composer.demo_corpus import TEMPOS, build_demo_corpus
+from composer.midi_data import write_midi
+from composer.model import ComposerModel
+from composer.synth import render_wav
 from genre.data import load_music4all
 from genre.dataset import build_augmented_features, build_feature_dataset, load_feature_dataset
 from genre.experiments import (
@@ -16,6 +21,72 @@ from genre.experiments import (
     split_ids,
 )
 from genre.plots import confusion_grid
+
+ROOT = Path(__file__).parent
+REAL_MODEL = ROOT / "models" / "pianocore_model.pkl"
+MODEL_PATH = REAL_MODEL if REAL_MODEL.exists() else ROOT / "models" / "composer_model.pkl"
+RESULTS = ROOT / "results"
+
+
+
+@st.cache_resource(show_spinner="Preparing composer model…")
+def get_model() -> tuple[ComposerModel, str]:
+    if not MODEL_PATH.exists():
+        m = ComposerModel(3)
+        m.fit_directory(build_demo_corpus(ROOT / "data" / "demo_midi"), log=lambda *_: None)
+        m.save(MODEL_PATH)
+        MODEL_PATH.with_suffix(".source").write_text("demo")
+    src = MODEL_PATH.with_suffix(".source")
+    return ComposerModel.load(MODEL_PATH), (src.read_text() if src.exists() else "real")
+
+
+@st.cache_resource(show_spinner="Loading Transformer…")
+def get_transformer():
+    path = ROOT / "models" / "transformer.pt"
+    if not path.exists():
+        return None
+    from composer.transformer import ComposerTransformer
+    return ComposerTransformer.load(path)
+
+
+def composer_panel():
+    model, source = get_model()
+    if source == "demo":
+        st.warning("This model was trained on a **procedurally generated placeholder corpus**, not real "
+                   "composers' works. Train on PianoCoRe with `python scripts/train_composer.py --midi-dir …` "
+                   "for genuinely composer-specific output.")
+    if source != "demo":
+        st.caption("Model trained on real PianoCoRe performances (train split, split by piece).")
+    c1, c2, c3, c4 = st.columns(4)
+    composer = c1.selectbox("Composer", model.composers)
+    seconds = c2.slider("Length (seconds)", 10, 120, 30, 5)
+    creativity = c3.slider("Creativity", 0.0, 1.0, 0.5, 0.05,
+                           help="Low = stays close to the composer's most common patterns; high = more surprising.")
+    tempo = c4.slider("Tempo (BPM)", 50, 160, TEMPOS.get(composer, 100))
+    seed = st.number_input("Seed (same seed → same piece)", 0, 10**6, 42)
+    transformer = get_transformer()
+    engine = st.radio("Model", ["n-gram", "Transformer"], horizontal=True) if transformer else "n-gram"
+
+    if st.button("🎼 Compose", type="primary"):
+        if engine == "Transformer":
+            notes = transformer.generate(composer, seconds, creativity, tempo, int(seed))
+        else:
+            notes = model.generate(composer, seconds, creativity, tempo, int(seed))
+        with tempfile.NamedTemporaryFile(suffix=".mid") as f:
+            write_midi(notes, f.name, tempo)
+            midi_bytes = Path(f.name).read_bytes()
+        st.session_state["piece"] = dict(notes=notes, tempo=tempo, midi=midi_bytes,
+                                         wav=render_wav(notes, tempo), name=f"{composer.lower()}_{int(seed)}")
+    piece = st.session_state.get("piece")
+    if piece:
+        notes = piece["notes"]
+        st.audio(piece["wav"], format="audio/wav")
+        st.download_button("⬇️ Download MIDI", piece["midi"], f"{piece['name']}.mid", "audio/midi")
+        st.caption(f"{len(notes)} notes · {max(n.onset for n in notes) * 60 / piece['tempo'] / 4:.0f}s")
+        roll = pd.DataFrame({"time (s)": [n.onset * 60 / piece["tempo"] / 4 for n in notes],
+                             "pitch": [n.pitch for n in notes]})
+        st.scatter_chart(roll, x="time (s)", y="pitch", height=260)
+
 
 
 def render_dataset_panel() -> None:
@@ -448,13 +519,92 @@ def render_augmentation_panel() -> None:
                 st.dataframe(failures, column_order=("id", "transform", "path", "error"), hide_index=True)
 
 
+def render_composer_results() -> None:
+    """Show the held-out evaluation, creativity study and dataset statistics (from results/real/)."""
+    import json
+
+    import numpy as np
+    from matplotlib.figure import Figure
+
+    real = RESULTS / "real"
+    st.divider()
+    st.markdown("### Evaluation results")
+    if not (real / "heldout_summary.json").exists():
+        st.info("Run `scripts/evaluate_composer.py` and `scripts/evaluate_transformer.py` to see results here.")
+        return
+    ng = json.loads((real / "heldout_summary.json").read_text())
+    tf = json.loads((real / "transformer_summary.json").read_text()) if (real / "transformer_summary.json").exists() else None
+    st.caption(f"{ng['n_test_pieces']} held-out PianoCoRe pieces, split by piece. Each model is a single training run (no error bars).")
+
+    a, b, c = st.columns(3)
+    a.metric("n-gram median perplexity (order 1)", f"{ng['perplexity_by_order']['order1']:,.0f}")
+    if tf:
+        b.metric("Transformer median perplexity", f"{tf['transformer_median_ppl']:,.0f}", help="Lower is better. Not strictly like-for-like: the Transformer's distribution is factorised.")
+    c.metric("Recognition: n-gram | Transf.",
+             f"{ng['composer_recognition_accuracy']:.1%} | {tf['transformer_recognition']:.1%}" if tf else f"{ng['composer_recognition_accuracy']:.1%}",
+             help="Likelihood-based; chance is 20%.")
+
+    left, right = st.columns(2)
+    if tf:
+        names = list(tf["per_composer_ppl"])
+        x = np.arange(len(names))
+        fig1 = Figure(figsize=(5.6, 3.6), layout="constrained")
+        ax = fig1.subplots()
+        for k, (lab, key, col) in enumerate([("Transformer", "ppl_own", "#1b5e3f"), ("n-gram (order 1)", "ngram_ppl_order1", "#99b6a6")]):
+            vals = [tf["per_composer_ppl"][n][key] for n in names]
+            bars = ax.bar(x + (k - 0.5) * 0.38, vals, 0.38, label=lab, color=col)
+            ax.bar_label(bars, labels=[f"{v:,.0f}" for v in vals], fontsize=7, padding=2)
+        ax.set(yscale="log", ylabel="median perplexity (log scale)", xticks=x, xticklabels=names,
+               title="Perplexity per composer (lower is better)")
+        ax.legend(fontsize=8)
+        left.pyplot(fig1)
+    fig2 = Figure(figsize=(5.6, 3.6), layout="constrained")
+    ax = fig2.subplots()
+    ords = list(ng["perplexity_by_order"].items())
+    bars = ax.bar([k.replace("order", "order ") for k, _ in ords], [v for _, v in ords], color="#1b5e3f")
+    ax.bar_label(bars, labels=[f"{v:,.0f}" for _, v in ords], fontsize=8, padding=2)
+    ax.set(ylabel="median perplexity", ylim=(0, max(v for _, v in ords) * 1.15), title="n-gram perplexity by context order")
+    right.pyplot(fig2)
+
+    comps = list(ng["confusion"])
+    mats = {"n-gram": np.array([[ng["confusion"][r][c2] for c2 in comps] for r in comps])}
+    pp = real / "transformer_per_piece.csv"
+    if pp.exists():
+        d = pd.read_csv(pp)
+        mats["Transformer"] = pd.crosstab(d.composer, d.pred).reindex(index=comps, columns=comps, fill_value=0).to_numpy()
+    fig = Figure(figsize=(4.6 * len(mats), 4), layout="constrained")
+    for ax, (name, m) in zip(fig.subplots(1, len(mats), squeeze=False).ravel(), mats.items()):
+        pct = m / np.maximum(m.sum(axis=1, keepdims=True), 1)
+        ax.imshow(pct, vmin=0, vmax=1, cmap="Greens")
+        ax.set(title=f"{name}: composer recognition", xlabel="Predicted", ylabel="True",
+               xticks=range(len(comps)), yticks=range(len(comps)), xticklabels=comps, yticklabels=comps)
+        ax.tick_params(axis="x", rotation=45)
+        for i in range(len(comps)):
+            for j in range(len(comps)):
+                ax.text(j, i, f"{m[i, j]}", ha="center", va="center", color="white" if pct[i, j] > 0.5 else "black")
+    st.pyplot(fig)
+
+    cs = real / "creativity_study.csv"
+    if cs.exists():
+        st.markdown("**Creativity study** (150 generated 30-second pieces vs. real test pieces)")
+        st.dataframe(pd.read_csv(cs).rename(columns={
+            "source": "Source", "pieces": "Pieces", "notes_per_s": "Notes/s", "mean_abs_step": "Mean |pitch step|",
+            "distinct_trigram": "Distinct 3-patterns", "recognition": "Recognition (circular for generated)"}), hide_index=True)
+    ds = real / "dataset_stats.csv"
+    if ds.exists():
+        with st.expander("Dataset statistics (PianoCoRe subset)"):
+            st.dataframe(pd.read_csv(ds).drop(columns=["median_bpm"]), hide_index=True)
+            st.caption("Tempo is omitted: PianoCoRe files carry no tempo events, so tools report MIDI's default of 120 BPM.")
+
+
 st.set_page_config(page_title="AI Piano Composer & Genre Lab", layout="wide")
 st.title("AI Classical Piano Composer")
 
 composer_tab, genre_tab = st.tabs(["Composer", "Genre classification lab"])
 
 with composer_tab:
-    st.subheader("Composer")
+    composer_panel()
+    render_composer_results()
 
 with genre_tab:
     st.subheader("Music4All genre classification")
