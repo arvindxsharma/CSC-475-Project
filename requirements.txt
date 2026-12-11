@@ -1,7 +1,12 @@
 streamlit>=1.40
-pandas
-numpy
-librosa
+librosa>=1.0
 soundfile
+numpy
+pandas
 scikit-learn
+scipy
 matplotlib
+mido
+pytest
+remotezip
+torch
