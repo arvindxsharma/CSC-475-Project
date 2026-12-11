@@ -1,0 +1,169 @@
+% CSC 475 Progress Report, ISMIR 2024 template
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{ismir,amsmath,cite,url}
+\usepackage{graphicx}
+\usepackage{color}
+\usepackage{booktabs,array}
+\usepackage{microtype}
+
+\renewcommand{\permission}{}
+\newcommand{\stdone}{\textbf{Done}}
+\newcommand{\stpart}{\textbf{Partial}}
+\newcommand{\stpend}{\textbf{Pending}}
+
+\title{AI Classical Piano Composer: Progress Report}
+
+\threeauthors
+  {Arvind Sharma} {University of Victoria\\ {\tt V01098252}}
+  {Sunghun Cho} {University of Victoria\\ {\tt V01114159}}
+  {Christopher Rudzki} {University of Victoria\\ {\tt V00967481}}
+
+\def\authorname{A. Sharma, S. Cho, and C. Rudzki}
+
+\sloppy
+
+\begin{document}
+\maketitle
+\begin{abstract}
+We are building a web application that writes short, original piano pieces in the style of a chosen classical composer. Users select a composer, a length and a creativity level, then listen in the browser or download a MIDI file. This report is the individual status report of Arvind Sharma, who owns composer-conditioned generation and the web application. A working end-to-end system exists: a per-composer n-gram baseline and a composer-conditioned Transformer, both trained on real PianoCoRe data (408 pieces, five composers, split by piece), and a Streamlit app with playback, MIDI download and a piano-roll view. On 62 held-out pieces the Transformer reaches a median per-token perplexity of 497 against 2,176 for the best n-gram, and a likelihood-based composer check is right for 66.1\% of pieces (n-gram 64.5\%, chance 20\%; single training run, no error bars). A creativity study on 150 generated pieces shows how the creativity setting trades density and repetition. We report the status of every performance indicator (PI), lessons learned, and basic, expected and advanced goals for the remainder of the project.
+\end{abstract}
+
+\section{Introduction}\label{sec:introduction}
+Two years ago there was news that a previously unknown piece by Mozart had been discovered. That made us curious about a different question: can a model write completely \emph{new} works in the style of Mozart, and of other famous composers? Our system takes a composer, a length and a creativity level, and returns a piano piece that can be played in the browser and downloaded as MIDI.
+
+The team has three members, with work split 40\%/40\%/20\% between the two graduate (MADS) students and the undergraduate student, as agreed with the instructor. \textbf{I, Arvind Sharma (40\%), own composer-conditioned generation and the web application.} Sunghun Cho (40\%) owns the genre-classification pipeline and the evaluation framework, and Christopher Rudzki (20\%) owns data preparation and the listening test; each reports on their own objectives in their own individual report. This report describes mine.
+
+\section{Related Work}\label{sec:related}
+\textbf{Symbolic music generation.} Statistical approaches model music as Markov sequences; our baseline follows this line. Deep learning later became dominant~\cite{Briot20}: DeepBach~\cite{Hadjeres17} generates Bach chorales with user steering, and Music Transformer~\cite{Huang19} captures long-term piano structure with relative attention. Pop Music Transformer~\cite{Huang20} and Compound Word Transformer~\cite{Hsiao21} introduce beat-based and grouped tokens, Oore et al.~\cite{Oore20} address expressive performance, and MidiTok~\cite{Fradet21} offers reusable tokenisers. We instead condition on a \emph{selectable composer} and expose it through a web interface.
+
+\textbf{Datasets.} MAESTRO~\cite{Hawthorne19} and GiantMIDI-Piano~\cite{Kong22} provide piano performances. PianoCoRe~\cite{Borovik26} unifies several corpora into 250,046 performances of 5,625 pieces by 483 composers, the largest composer-annotated piano MIDI collection. Music4All~\cite{Santana20} offers 30-second clips with genre tags for 109,269 songs.
+
+\textbf{Genre classification and evaluation.} The team's supporting genre study follows Tzanetakis and Cook~\cite{Tzanetakis02} with librosa~\cite{McFee15} and scikit-learn~\cite{Pedregosa11}; deep approaches are surveyed in~\cite{Choi17}, and pitch shifting and time stretching help in related tasks~\cite{Schlueter15,Salamon17,McFee15b}. For my work, Sturm~\cite{Sturm14} is the key caution: accuracy can come from confounds, so I split by \emph{piece} and plan a listening test.
+
+\section{Data and Methods}\label{sec:methods}
+\textbf{PianoCoRe.} From \texttt{metadata.csv}~\cite{Borovik26} I kept five composers (Bach, Mozart, Beethoven, Chopin, Debussy), only deduplicated (\texttt{tier\_b}) performances labelled ``high quality'' with 200 or more notes, and one performance per composition: 408 pieces (mean 3,882 notes, range 202--13,171). I used the dataset's piece-level \texttt{split}: 346 training and 62 test pieces (test: Bach 14, Beethoven 17, Chopin 18, Debussy 2, Mozart 11; Debussy has only 31 compositions). Only these files were fetched from the 2.9\,GB archive, by HTTP range requests.
+
+\textbf{Tokens and model.} Notes are quantised to a 16th-note grid. Each note becomes a token $(\Delta p, g, d, v)$: pitch change from the previous note (clipped to $\pm 24$), gap since the previous onset (0 for chords), duration, and velocity bucket. Relative pitch makes the representation transposition-invariant, so every piece teaches the model about all keys. For each composer I keep count tables $C_k(t \mid h_k)$ for context lengths $k=0..3$. Generation samples the next token from the longest context seen in training (back-off) with
+\begin{equation}
+P(t \mid h) \propto C_k(t \mid h)^{1/T}, \quad T = 0.4 + 1.4\,c,
+\end{equation}
+where $c \in [0,1]$ is the user's creativity; with probability $0.4\,c$ the model also drops to a shorter context. Pitches are folded into MIDI range 36--96 and a seed makes generation reproducible. For evaluation, the likelihood of a token sequence is computed with interpolated (Witten--Bell) back-off from a uniform base distribution over the 213,248-token space, so unseen tokens never get zero probability.
+
+\textbf{Transformer.} The Transformer is a decoder-only model over the same tokens: each token embeds as the sum of four field embeddings, a composer embedding is added at every position, and four softmax heads predict the four fields of the next token. It therefore defines a factorised distribution over the same 213,248-value token space, so its perplexity is comparable with the n-gram's. It has 4 layers, width 256, 4 heads, a 256-token context and 3.3\,M parameters, and was trained once (1,500 steps, batch 32, AdamW with a one-cycle schedule, 1.37\,M training tokens, about 8 minutes on an Apple GPU) with settings fixed in advance, not tuned on the test pieces. Sampling uses the same creativity-to-temperature mapping.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figs/architecture.pdf}
+\caption{System overview. Both models share one token representation; held-out evaluation (perplexity and composer recognition) is run on the 62 test pieces.}
+\label{fig:arch}
+\end{figure}
+
+\textbf{Web app.} A Streamlit app (Figure~\ref{fig:arch}) offers composer, length, creativity, tempo, seed and model (n-gram or Transformer) inputs, an audio preview from a small additive synthesiser, a MIDI download, and a piano-roll view.
+
+\section{My Individual Status Report (Arvind Sharma, 40\%)}\label{sec:individual}
+\textbf{My objectives:} (1) composer-conditioned piano generation; (2) the web application. \textbf{Done} = implemented and demonstrated; \textbf{Partial} = implemented but incomplete; \textbf{Pending} = not yet done. B, E and A mark basic, expected and advanced PIs.
+
+\textbf{Implementation.} I wrote the MIDI reader and writer, the tokeniser, the per-composer n-gram model with back-off and the creativity control, the audio-preview synthesiser, and the Streamlit app. I also wrote the Transformer and the scripts that fetch the PianoCoRe subset, train both models on it, and evaluate them on held-out pieces. Both models train on the 346 real training pieces (the n-gram is 82\,MB saved). A 30-second piece takes 4--43\,ms to generate with the n-gram and 0.8--5.2\,s with the Transformer (first call includes warm-up), plus 0.2--0.4\,s to render the preview. Two automated tests pass (MIDI round-trip, seed determinism, pitch range, feature dimensions).
+
+\textbf{Held-out evaluation: n-gram versus Transformer.} On the 62 held-out pieces I measured the per-token perplexity under each piece's own composer's model (Table~\ref{tab:ppl}). For the n-gram the overall median is 2,817 at context order 0, 2,176 at order 1, 2,571 at order 2 and 2,639 at order 3: higher orders do \emph{worse} than order 1 because four-field tokens make long contexts sparse. Using the best order (1) as a strong baseline, the Transformer's median perplexity is 497, four times lower, and it is lower on all 62 pieces and for every composer. As a style check I assigned each piece to the composer whose model gives the highest likelihood (chance 20\%). The Transformer is right for 41 of 62 pieces (66.1\%) and the n-gram for 40 (64.5\%; Figure~\ref{fig:cm}), so the recognition gain is within noise even though the perplexity gain is large. The Transformer's per-composer results differ: it is better for Bach (9/14) and Beethoven (14/17) but worse for Mozart (2/11), so its improvement in fit does not simply translate into better composer discrimination. Debussy has only two test pieces. \textbf{Limitation:} each model comes from a single training run with one seed and there are no error bars. The perplexity gap is large, but the recognition difference of one piece cannot be told apart from noise until the planned multi-seed runs are done.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{Median perplexity} & \multicolumn{2}{c}{Composer right}\\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Composer & Test & n-gram & Transf. & n-gram & Transf.\\
+\midrule
+Bach & 14 & 9,222 & 729 & 7 & 9\\
+Beethoven & 17 & 1,049 & 309 & 12 & 14\\
+Chopin & 18 & 4,800 & 702 & 14 & 14\\
+Debussy & 2 & 1,634 & 300 & 2 & 2\\
+Mozart & 11 & 2,571 & 572 & 5 & 2\\
+\midrule
+All & 62 & 2,176 & 497 & 40 & 41\\
+\bottomrule
+\end{tabular}
+\caption{Held-out comparison on the 62 test pieces. Perplexity: median per-token value under the piece's own composer's model (lower is better; n-gram at its best order, 1). Composer right: pieces whose composer is identified by likelihood. Single training run per model.}
+\label{tab:ppl}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\columnwidth]{figs/panels.pdf}
+\caption{Composer recognition by n-gram likelihood on 62 held-out real PianoCoRe pieces (counts; rows true, columns predicted).}
+\label{fig:cm}
+\end{figure}
+
+\textbf{Creativity study.} I generated 10 thirty-second pieces per composer at $c=0.1$, $0.5$ and $0.9$ (150 pieces) and compared them with the 62 real test pieces (Table~\ref{tab:creat}; examples in Figure~\ref{fig:roll}). Raising creativity lowers note density (8.8 to 7.3 notes/s) and raises the share of distinct 3-token patterns (0.953 to 0.989), meaning less repetition; at $c=0.1$ the repetition level (0.953) matches the real pieces (0.954). Every generated piece is ``recognised'' by the likelihood classifier, but this is circular because the same models generated them: it shows the output is specific to each composer's model, not that it sounds like the composer. The meaningful numbers are the real-piece accuracies: 64.5\% for the n-gram and 66.1\% for the Transformer. Both are modest, and neither model has yet shown a meaningful improvement in composer recognition (the difference is one piece out of 62); the n-gram captures some composer-specific statistics but not a convincing style. For comparison, Transformer pieces at $c=0.5$ have a note density (5.81 notes/s) closer to the real pieces (6.83) than the n-gram's (8.04), but no repeated 3-token pattern at all (distinct share 1.000 versus 0.954 for real pieces), so they are less repetitive than real music, probably because each field is sampled independently at temperature $1.1$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figs/pianoroll.pdf}
+\caption{Pieces generated by the model trained on real PianoCoRe data (20\,s, fixed seed). Top: Bach, $c=0.3$. Middle and bottom: Chopin, $c=0.3$ and $c=0.9$.}
+\label{fig:roll}
+\end{figure}
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Source & N & Notes/s & $|\Delta p|$ & Distinct 3-gr. & Recogn.\\
+\midrule
+$c=0.1$ & 50 & 8.76 & 9.66 & .953 & 1.00\\
+$c=0.5$ & 50 & 8.04 & 9.32 & .987 & 1.00\\
+$c=0.9$ & 50 & 7.33 & 9.50 & .989 & 1.00\\
+Transformer $c=0.5$ & 50 & 5.81 & 9.38 & 1.000 & --\\
+Real test & 62 & 6.83 & 9.91 & .954 & .645\\
+\bottomrule
+\end{tabular}
+\caption{Effect of creativity on n-gram pieces, plus Transformer pieces at $c=0.5$. $|\Delta p|$: mean absolute pitch step; Distinct 3-gr.: share of distinct 3-token patterns; Recogn.: likelihood-based composer recognition (circular for generated pieces). Real-piece density uses a nominal 100\,BPM.}
+\label{tab:creat}
+\end{table}
+
+\textbf{Web application.} The app takes composer, length (10--120\,s), creativity, tempo, seed and model (n-gram or Transformer), plays the result in the browser, offers a MIDI download, and draws a piano roll. It loads the real PianoCoRe models and states that they were trained on real data. A headless test of the app (page load and pressing ``Compose'') runs without errors.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{@{}p{0.75cm}p{4.2cm}>{\raggedright\arraybackslash}p{2.7cm}@{}}
+\toprule
+PI & Indicator & Status\\
+\midrule
+1.1 B & n-gram on real PianoCoRe, $\ge$5 composers, MIDI out & \stdone\ (5 composers, 346 pieces)\\
+1.2 B & Creativity control; same seed gives same piece & \stdone\ (tested)\\
+1.3 E & Transformer with composer token & \stdone\ (Table~\ref{tab:ppl})\\
+1.4 E & Baseline vs.\ Transformer (perplexity, metrics) & \stdone\ (Tables~\ref{tab:ppl}, \ref{tab:creat})\\
+1.5 A & Creativity/context study vs.\ classifier confidence & \stpart\ (Table~\ref{tab:creat})\\
+2.1 B & Streamlit app: composer, length, creativity & \stdone\\
+2.2 B & In-browser playback, MIDI download & \stdone\\
+2.3 E & Piano roll; show which model/dataset & \stdone\\
+2.4 E & Generation $<$10\,s for 30\,s piece & \stdone\ (n-gram $<$0.5\,s, Transf.\ $\le$5.2\,s)\\
+2.5 A & Two-composer side-by-side, prompt continuation & \stpend\\
+\bottomrule
+\end{tabular}
+\caption{Status of my performance indicators.}
+\label{tab:pi}
+\end{table}
+
+\textbf{Remaining gaps.} All basic and expected indicators in Table~\ref{tab:pi} are done. PI 1.5 (advanced) is only partly done: I studied repetition and density, but not pitch-class distributions, and the classifier-confidence part needs a classifier independent of the generator's likelihood. PI 2.5 (advanced) is pending.
+
+\section{Lessons Learned}\label{sec:lessons}
+\textbf{What did not work.} Higher-order n-gram contexts overfit: order 1 had the lowest overall perplexity, so the more complex n-gram was not better. A large perplexity gain from the Transformer did not give a clear gain in composer recognition (66.1\% versus 64.5\%), and it was worse for Mozart. Its pieces are less repetitive than real music, and generated pieces from the n-gram are recognisable only to the generator's own likelihood. A first run with procedurally generated stand-in data validated the code but said nothing about real music, so the real-data run was needed. The 16th-note grid also discards expressive timing.
+
+\textbf{What I learned.} PianoCoRe has many performances per piece, so splits must be by piece to avoid leakage; at about 16\,GB I fetched only the files I needed. Debussy has just 31 compositions, so its test estimate is weak. Perplexity must be computed with smoothing for the n-gram, because many four-field tokens in held-out pieces are unseen in training. Factorising the token into four fields is what makes a neural model practical here: a single softmax over 213,248 token values would be hopeless with 1.4\,M training tokens.
+
+\section{Goals for the Final Project}\label{sec:goals}
+\textbf{Basic} (what I can show even with delays): the n-gram generator and the Transformer trained on real PianoCoRe data for five composers, the working app with playback, download and model choice, and the held-out evaluation and creativity study reported here (all done).
+
+\textbf{Expected} (what I realistically plan): evaluate the Transformer with an independent composer classifier (Sunghun's framework) instead of its own likelihood, tune its sampling so that repetition matches real pieces, and train it with several seeds to give error bars on the perplexity comparison; keep generation under 10\,s per piece.
+
+\textbf{Advanced} (if everything goes smoothly): a study of how creativity and context length affect pitch-class distributions and classifier confidence, side-by-side generation for two composers in the app, and melody continuation from an uploaded MIDI prompt. Code: \url{github.com/arvindxsharma/CSC-475-Project}.
+
+\section{Conclusion}\label{sec:conclusion}
+A composer-conditioned generator now runs end to end on real PianoCoRe data, with an n-gram baseline, a Transformer, and a web app that plays and exports the results. The Transformer fits held-out pieces much better (median perplexity 497 versus 2,176), but neither model has shown a meaningful gain in composer recognition (66.1\% versus 64.5\%, one piece apart), and all comparisons come from single runs. The next steps are multiple seeds, an independent composer classifier, and the listening test.
+
+\bibliography{refs}
+
+\end{document}
