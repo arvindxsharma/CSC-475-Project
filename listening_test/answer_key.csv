@@ -1,0 +1,16 @@
+id,composer,source
+clip01,Beethoven,ngram
+clip02,Mozart,ngram
+clip03,Mozart,real
+clip04,Chopin,transformer
+clip05,Debussy,real
+clip06,Beethoven,transformer
+clip07,Mozart,transformer
+clip08,Debussy,ngram
+clip09,Chopin,real
+clip10,Bach,transformer
+clip11,Bach,ngram
+clip12,Debussy,transformer
+clip13,Chopin,ngram
+clip14,Bach,real
+clip15,Beethoven,real
