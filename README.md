@@ -2,7 +2,7 @@
 
 **CSC 475 (Fall 2026) – Project Design Specification**
 
-**Team:** Arvind Sharma (MADS, V01098252), Sunghun Cho (MADS, V01114159), Christopher Rudzki (undergraduate, V00967481)
+**Team:** Arvind Sharma (MADS, V01098252), Sunghun Cho (MADS, V01114159). Christopher Rudzki (undergraduate) was part of the original design specification but is no longer on the team; his work packages were redistributed (see *Final status*).
 
 ---
 
@@ -43,6 +43,55 @@ Open [localhost:8501](http://localhost:8501) if Streamlit does not open your bro
 4. Click **Compare five classifiers** to view accuracy, macro F1, and confusion matrices for the five models.
 
 If you have Music4All audio locally, clear **Use sample Music4All features** and set **Music4All folder** to the folder containing `id_genres.csv` and the extracted `audios/` directory. Use **Genres to sample** to select how many genres to draw at random among those with local audio. **Tracks per genre (max)** caps the number of tracks in each selected genre. Click **Load dataset** to see the selected genres, then click **Extract features** before running Naive Bayes.
+
+### Run the composer demo
+
+1. Open the **Composer** tab.
+2. Choose a composer, a length (10 to 120 s), a creativity level, a tempo and a seed. If `models/transformer.pt` exists, choose the model (n-gram or Transformer).
+3. Click **Compose**, listen in the browser, download the MIDI file, and inspect the piano roll. The same seed gives the same piece.
+
+The app uses `models/pianocore_model.pkl` (n-gram trained on real PianoCoRe) when it exists. Otherwise it trains a small model on a procedurally generated placeholder corpus and shows a warning. To rebuild the real models:
+
+```sh
+python scripts/prepare_pianocore.py          # fetch 408 MIDI files (5 composers) by HTTP range requests
+python scripts/train_composer.py --midi-dir data/pianocore/midi --metadata data/pianocore/manifest.csv --out models/pianocore_model.pkl
+python scripts/train_transformer.py          # about 8 minutes on an Apple GPU
+python scripts/evaluate_composer.py          # held-out perplexity and composer recognition (n-gram)
+python scripts/evaluate_transformer.py       # same, for the Transformer
+python scripts/creativity_study.py           # 150 generated pieces, creativity vs. repetition
+```
+
+Results are written to `results/real/`. The trained models, data and results are not stored in git.
+
+### Run the listening test (code ready, no participants yet)
+
+```sh
+python scripts/make_listening_clips.py   # 15 blind clips (5 composers x n-gram / Transformer / real) + answer key
+streamlit run listening_test.py          # participants rate plausibility (1-5) and guess the composer
+python scripts/analyze_listening.py      # means by source, guess accuracy, listener agreement
+python scripts/dataset_stats.py          # PianoCoRe subset statistics and preprocessing timing
+```
+
+The clips and answer key are generated; **no participants have taken the test, so there are no listening results.**
+
+---
+
+## Final status (December 2026)
+
+The team is now two people, and the work was redivided: **Arvind Sharma owns everything related to the composer** (data preparation and tokenisation, n-gram baseline, Transformer, creativity control, evaluation, web app) and **Sunghun Cho owns the genre classification lab** (PI1 to PI5 of the Music4All pipeline). The original Chris work packages (data preparation, listening test) were absorbed by Arvind; the listening test and the composer classifier (original WP6/WP7) were **not done** and are listed as future work.
+
+| Component | Status |
+|---|---|
+| PianoCoRe data (408 pieces, 5 composers, split by piece) | Done |
+| n-gram baseline with creativity control | Done |
+| Composer-conditioned Transformer (3.3 M parameters) | Done |
+| Held-out evaluation (62 test pieces) | Done: median perplexity 497 (Transformer) vs. 2,176 (best n-gram); composer recognition 66.1% vs. 64.5% (chance 20%); single training run, no error bars |
+| Creativity study (150 generated pieces) | Done |
+| Streamlit app (playback, MIDI download, piano roll, model choice) | Done |
+| Genre classification lab (Music4All, PI1 to PI5) | Done (Sunghun) |
+| Listening test, composer classifier, side-by-side generation | Not done |
+
+Limitations: one training run per model; Debussy has only 2 test pieces; generated pieces are "recognised" by the same models that produced them, so that number is circular; Transformer perplexity is over a factorised distribution and is not strictly like-for-like with the n-gram.
 
 ---
 
