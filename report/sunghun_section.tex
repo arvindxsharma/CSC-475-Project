@@ -1,12 +1,7 @@
-% ---------------------------------------------------------------------------------------------
-% SUNGHUN: DRAFT written for you from your code and from real runs of your pipeline; review it, check the claims against your own work, and edit the wording and reflection before submitting.
-% 60-track sample. Replace the numbers with those from your full Music4All run and rewrite the reflection
-% in your own words before submitting.
-% ---------------------------------------------------------------------------------------------
 \section{Individual Section: Genre-Classification Lab (Sunghun Cho)}\label{sec:sunghun}
 \textbf{Objectives.} My part is the audio side of the project: a reproducible genre-classification lab on Music4All~\cite{Santana20} that also supplies the feature extractor and classifiers used for the independent composer check in Section~\ref{sec:link}. The performance indicators (PIs) were: PI1 (basic) load Music4All audio and extract features; PI2 (basic) a Naive Bayes baseline; PI3 (expected) compare five classifiers with accuracy and confusion matrices; PI4 (expected) timing statistics and scaling with training-set size; PI5 (advanced) data augmentation by pitch shifting and time stretching.
 
-\textbf{Implementation.} Each 30-second clip is cut to its first 10\,s and described by 68 librosa~\cite{McFee15} features: 20 MFCC means and 20 standard deviations, 12 chroma means, 7 spectral-contrast means, spectral centroid, bandwidth and roll-off, zero-crossing rate, RMS energy and tempo, following the timbral-feature tradition of Tzanetakis and Cook~\cite{Tzanetakis02}. Tracks are split 75/25 with stratification, so every genre appears in both sets. Five scikit-learn~\cite{Pedregosa11} pipelines are compared on the same split: Naive Bayes, logistic regression, $k$-NN ($k=5$), an RBF SVM and a random forest, all with standardised inputs except Naive Bayes. The scaling experiment trains on 10, 25, 50 and 100\% of the training tracks against a fixed test set and reports the median of three timing repeats. For augmentation, pitch shifts of $\pm2$ semitones and time-stretch rates of 0.9 and 1.1 are applied to \emph{training tracks only}, after the split, so no augmented copy of a test track can leak into training~\cite{Salamon17,McFee15b,Schlueter15}. Everything is exposed in the Streamlit ``Genre classification lab'' tab and covered by an automated import test.
+\textbf{Implementation.} Each 30-second clip is cut to its first 10\,s and described by 68 librosa~\cite{McFee15} features: 20 MFCC means and 20 standard deviations, 12 chroma means, 7 spectral-contrast means, spectral centroid, bandwidth and roll-off, zero-crossing rate, RMS energy and tempo, following the timbral-feature tradition of Tzanetakis and Cook~\cite{Tzanetakis02}. Tracks are split 75/25 with stratification, so every genre appears in both sets. Five scikit-learn~\cite{Pedregosa11} pipelines are compared on the same split: Naive Bayes, logistic regression, $k$-NN ($k=5$), an RBF SVM and a random forest, all with standardised inputs (Gaussian Naive Bayes included). The scaling experiment trains on 10, 25, 50 and 100\% of the training tracks against a fixed test set and reports the median of three timing repeats. For augmentation, pitch shifts of $\pm2$ semitones and time-stretch rates of 0.9 and 1.1 are applied to \emph{training tracks only}, after the split, so no augmented copy of a test track can leak into training~\cite{Salamon17,McFee15b,Schlueter15}. Every step (load dataset, extract features, Naive Bayes baseline, five-classifier comparison, scaling, augmentation) is a button in the Streamlit ``Genre classification lab'' tab, and an automated test checks that the lab's modules import and produce 68 features.
 
 \begin{table}[t]
 \centering\footnotesize
@@ -23,6 +18,25 @@ Random forest & .493 $\pm$ .148 & .470 $\pm$ .159 & 127.6\\
 \end{tabular}
 \caption{Genre lab on the bundled 60-track sample (electronic, pop, rock; 45 train, 15 test; chance 33\%). Mean $\pm$ std over 10 random stratified splits. Training time is for split 0.}
 \label{tab:genre}
+\end{table}
+
+\textbf{Performance indicators.} Table~\ref{tab:pig} summarises the status of the lab's indicators; all five are implemented and have been run.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{@{}p{0.7cm}p{3.5cm}>{\raggedright\arraybackslash}p{3.2cm}@{}}
+\toprule
+PI & Indicator & Status and evidence\\
+\midrule
+1 B & Load Music4All, extract 68 features & \stdone\ (code and bundled sample; clip extraction run on piano audio)\\
+2 B & Naive Bayes baseline, stratified 75/25 split & \stdone\ (Table~\ref{tab:genre})\\
+3 E & Five classifiers, accuracy, macro-F1, confusion matrices & \stdone\ (Table~\ref{tab:genre}; composer audio)\\
+4 E & Timing and scaling (10--100\%) & \stdone\ (Table~\ref{tab:scale})\\
+5 A & Pitch and time augmentation & \stdone\ (Table~\ref{tab:aug})\\
+\bottomrule
+\end{tabular}
+\caption{Status of the genre-lab performance indicators. Clip-level steps were run on rendered piano audio because the full Music4All audio was not available locally.}
+\label{tab:pig}
 \end{table}
 
 \textbf{Results on Music4All features.} Table~\ref{tab:genre} shows the five classifiers on the 60-track Music4All feature sample that ships with the repository, which anyone can reproduce without the full download. All five are above chance (33\%), but the test set has only 15 tracks and the standard deviations over splits (0.07--0.16) exceed the differences between classifiers, so this sample cannot rank them. Naive Bayes, logistic regression, $k$-NN and the SVM train in about a millisecond, the random forest in about 0.13\,s. We did not have the full Music4All audio on the machine used for this report, so audio-dependent steps (feature extraction from clips and augmentation) were exercised on the real-piano audio described next, with the same unchanged code.
