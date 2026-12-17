@@ -14,6 +14,7 @@
 \newcommand{\stpend}{\textbf{Pending}}
 % numbers from the five-seed Transformer study (scripts/transformer_seeds.py)
 \input{seed_numbers}
+\input{abl_numbers}
 
 \title{AI Classical Piano Composer: Style-Conditioned Generation with an Independent Audio Check}
 
@@ -81,7 +82,7 @@ It has 4 pre-norm layers, width 256, 4 heads, a 256-token context and 3.3\,M par
 \end{equation}
 with pieces truncated to 1,500 tokens (the Transformer uses sliding windows of 256 tokens). \emph{Likelihood recognition} assigns each piece to the composer whose model gives the highest likelihood (chance 20\%).
 
-\textbf{Web app.} A Streamlit app offers composer, length (10--120\,s), creativity, tempo, seed and model (n-gram or Transformer) inputs, an audio preview, a MIDI download, a piano-roll view, the evaluation results, and the genre lab in a second tab.
+\textbf{Web app.} A Streamlit app offers composer, length (10--120\,s), creativity, tempo, seed and model (n-gram or Transformer) inputs, an audio preview, a MIDI download, a piano-roll view, the evaluation results, and the genre lab in a second tab. It has three modes: a single piece; \emph{side by side}, which generates two composers with identical settings and shows them in two columns; and \emph{prompt continuation}, in which the user uploads a short MIDI melody and either model continues it in the chosen composer's style. For continuation, the prompt is tokenised with the same four-field tokens and used as the context (the last three tokens for the n-gram, the full prompt for the Transformer), the generator starts from the prompt's last pitch and onset, and the piano roll marks which notes are the user's.
 
 \section{Connecting the Genre and Composer Parts}\label{sec:link}
 The two halves of the project work on different representations: the composer part generates \emph{symbolic} music (MIDI-like note events), while the genre lab classifies \emph{audio}. We connected them so that the genre lab becomes the evaluation instrument of the composer part. This section describes exactly how.
@@ -149,6 +150,22 @@ All, 5 seeds & 62 & 2,176 & \seedpplmean{}$\pm$\seedpplstd{} & 40 & \seedrecmean
 \caption{Transformer trained with five seeds. Left: median perplexity (dashed: best n-gram). Right: likelihood composer recognition (dashed: n-gram; dotted: chance).}
 \label{fig:seeds}
 \end{figure}
+
+\textbf{Context-length ablation.} To test whether the Transformer's long context matters, I scored the 62 test pieces with attention windows of 16 to 256 tokens (inference-time only: the models were trained with 256-token windows and are not retrained; seeds 0--2). Median perplexity falls from \ablsixteen{} at 16 tokens to \ablsixtyfour{} at 64 tokens and then stays flat (\ablonetwentyeight{} at 128 and \abltwofiftysix{} at 256; Table~\ref{tab:ctx}). The model therefore uses about 64 tokens (roughly 60 notes) of context; longer context adds nothing measurable on these pieces, which fits the finding that long-range structure is not what limits it, and suggests that a smaller context would train faster at no cost.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Window (tokens) & 16 & 32 & 64 & 128 & 256\\
+\midrule
+Median perplexity & \ablsixteen{} & \ablthirtytwo{} & \ablsixtyfour{} & \ablonetwentyeight{} & \abltwofiftysix{}\\
+Std over seeds & 18 & 12 & 6 & 8 & 10\\
+\bottomrule
+\end{tabular}
+\caption{Transformer context-length ablation on the 62 test pieces: mean over seeds 0--2 of the median per-token perplexity when each token is scored with a window of the given size.}
+\label{tab:ctx}
+\end{table}
 
 \textbf{Creativity study.} I generated 10 thirty-second n-gram pieces per composer at $c=0.1$, $0.5$ and $0.9$ (150 pieces) and compared them with the 62 real test pieces (Table~\ref{tab:creat}). Raising creativity lowers note density (8.8 to 7.3 notes/s) and raises the share of distinct 3-token patterns (0.953 to 0.989), meaning less repetition; at $c=0.1$ the repetition level matches real pieces (0.954). The Transformer at $c=0.5$ has a density (5.81 notes/s) closer to real music (6.83) than the n-gram (8.04), but no repeated 3-token pattern at all (1.000), probably because each field is sampled independently at temperature $1.1$. Likelihood recognition of the generated pieces is 100\%, which is circular: it shows only that the output is specific to the generating model.
 
@@ -218,7 +235,7 @@ Chance & & 20\% & \\
 \label{fig:audio}
 \end{figure}
 
-\textbf{Performance indicators.} Table~\ref{tab:pi} lists my indicators. All basic and expected indicators are done. The advanced creativity and style study is done (repetition, density, interval, duration, gap and pitch-class distributions, novelty, and independent classifier confidence; the n-gram context-length ablation is the order comparison above, while a Transformer context-length ablation was not run). Side-by-side generation and prompt continuation were not built. A listening test was designed and its clips and analysis scripts exist, but no participants took it, so there are no human ratings.
+\textbf{Performance indicators.} Table~\ref{tab:pi} lists my indicators. All basic and expected indicators are done. The advanced creativity and style study is done (repetition, density, interval, duration, gap and pitch-class distributions, novelty, and independent classifier confidence; context-length ablations for both the n-gram, as the order comparison above, and the Transformer, Table~\ref{tab:ctx}). Side-by-side generation and prompt continuation are implemented in the app (Section~\ref{sec:methods}). A listening test was designed and its clips and analysis scripts exist, but no participants took it, so there are no human ratings.
 
 \begin{table}[t]
 \centering\footnotesize
@@ -233,11 +250,12 @@ PI & Indicator & Status\\
 1.5 E & Independent composer classifier & \stdone\ (Table~\ref{tab:audio})\\
 1.6 A & Creativity study, pitch-class/interval stats & \stdone\ (Tables~\ref{tab:creat}, \ref{tab:style})\\
 1.7 A & Novelty (copied $n$-grams) & \stdone\ (Table~\ref{tab:style})\\
+1.8 A & Context-length ablation & \stdone\ (Table~\ref{tab:ctx})\\
 2.1 B & App: composer, length, creativity & \stdone\\
 2.2 B & Playback and MIDI download & \stdone\\
 2.3 E & Piano roll; model/dataset shown & \stdone\\
 2.4 E & Generation $<$10\,s per 30\,s piece & \stdone\ ($\le$5.2\,s)\\
-2.5 A & Side-by-side, prompt continuation & \stpend\\
+2.5 A & Side-by-side, prompt continuation & \stdone\ (app modes, tested)\\
 3.1 E & Listening test with participants & \stpart\ (code only)\\
 \bottomrule
 \end{tabular}
@@ -272,7 +290,7 @@ Human listeners & -- & -- & --\\
 
 \textbf{Threats to validity.} (1) \emph{Small test set:} 62 pieces, of which 2 are Debussy, so per-composer results are noisy and intervals are wide. (2) \emph{Single runs:} only the Transformer has several seeds; the n-gram, the audio check, the augmentation and the scaling results are single runs, and the test pieces were truncated to 1,500 tokens. (3) \emph{Like-for-like perplexity:} the Transformer defines a factorised distribution and the n-gram a joint one with a uniform floor, so their perplexities are comparable but not strictly identical. (4) \emph{Audio domain gap:} one simple synthesiser, a fixed nominal tempo and no performance timing, so the audio judge sees note content, not real piano sound. (5) \emph{Task gap:} the genre lab was designed for genre, not composer, classification. (6) \emph{Selection:} generated pieces were not cherry-picked, but we also did not tune sampling temperature on held-out pieces. (7) \emph{Leakage:} we split by piece, windows of a piece stay on one side in cross-validation, and augmentation touches training pieces only.
 
-\textbf{Reproducibility.} All results come from scripts in the repository and from fixed seeds: data preparation takes 51\,s for 408 files, n-gram training seconds, Transformer training about 8 minutes per seed on an Apple GPU (about 40 minutes for five seeds), the audio check about 25 minutes (dominated by feature extraction on all cores), and the style and novelty analysis about 3 minutes. The app loads the saved models and the result files, and states which dataset and model produced a piece. Large artefacts (data, models, result files) are not committed; the scripts regenerate them.
+\textbf{Reproducibility.} All results come from scripts in the repository and from fixed seeds: data preparation takes 51\,s for 408 files, n-gram training seconds, Transformer training about 8 minutes per seed on an Apple GPU (about 40 minutes for five seeds), the audio check about 25 minutes (dominated by feature extraction on all cores), and the style and novelty analysis about 3 minutes, and the context ablation about 30 minutes. The app loads the saved models and the result files, and states which dataset and model produced a piece. Large artefacts (data, models, result files) are not committed; the scripts regenerate them.
 
 \section{Conclusion}\label{sec:conclusion}
 We built an end-to-end composer-conditioned piano generator with an n-gram baseline, a Transformer and a web app, and linked it to the audio genre lab through an independent composer classifier. The Transformer fits held-out pieces about four times better than the best n-gram, consistently across five seeds, but neither model shows a reliable gain in composer recognition, and an audio classifier trained on real pieces identifies the requested composer in only 30\% of generated pieces, which is not distinguishable from chance. The n-gram's style comes largely from copying training sequences, while the Transformer is novel but less composer-specific. The most useful next steps are a listening test with real participants, a tokeniser that models chords jointly instead of field by field, a richer renderer for the audio judge, and style statistics such as pitch-class and interval histograms. Code: \url{github.com/arvindxsharma/CSC-475-Project}.
