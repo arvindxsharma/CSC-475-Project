@@ -195,10 +195,10 @@ output_bar(s, "Both models write notes one at a time")
 
 # 6. results ----------------------------------------------------------------------------------
 s = new_slide("Results", "The Transformer is better", "Tested on 62 pieces it never saw")
-tile(s, 0.5, 2.3, 3.9, 2.4, "Perplexity (lower is better)", "497 vs 2,176", "Transformer vs n-gram", 30)
-tile(s, 4.72, 2.3, 3.9, 2.4, "Guess the composer", "66% vs 65%", "Chance would be 20%", 30)
+tile(s, 0.5, 2.3, 3.9, 2.4, "Perplexity (lower is better)", "499 vs 2,176", "Transformer (5 runs) vs n-gram", 30)
+tile(s, 4.72, 2.3, 3.9, 2.4, "Guess the composer", "64% vs 65%", "Chance would be 20%", 30)
 tile(s, 8.93, 2.3, 3.9, 2.4, "Speed", "1 to 5 seconds", "for a 30-second piece", 30)
-text(s, 0.5, 5.1, 12.3, 0.6, "Each model was trained once, so small gaps may be luck.", 18, False, GREY)
+text(s, 0.5, 5.1, 12.3, 0.6, "The Transformer was trained 5 times: 499 \u00b1 13. The composer-guess gap is within noise.", 18, False, GREY)
 output_bar(s, "Much better fit, about the same composer guessing")
 
 # 6b. who is recognised ----------------------------------------------------------------------
@@ -232,7 +232,7 @@ def confusion_png():
 s = new_slide("Results", "Guessing the composer", "Which composer's model fits each piece best?")
 s.shapes.add_picture(str(confusion_png()), Inches(0.5), Inches(2.2), height=Inches(4.1))
 text(s, 10.4, 2.5, 2.5, 3.5, "About 2 out of 3 are right.\n\nMozart is often mixed up with Beethoven.", 16, False, GREY)
-output_bar(s, "n-gram 64.5%, Transformer 66.1%: about the same")
+output_bar(s, "n-gram 64.5%, Transformer 60 to 66% over 5 runs: about the same")
 
 # 7. creativity -------------------------------------------------------------------------------
 s = new_slide("Creativity", "The creativity slider", "150 pieces written at three settings")
@@ -253,6 +253,22 @@ text(s, 0.5, 5.1, 5.6, 1.0, "Higher creativity: fewer notes and less repetition.
 s.shapes.add_picture(str(png("pianoroll")), Inches(6.5), Inches(2.3), width=Inches(6.3))
 output_bar(s, "Low is safe. High is more surprising.")
 
+# 7b. linking the two parts ---------------------------------------------------------------------
+s = new_slide("Link", "Linking the composer and the genre lab", "Sunghun's audio tools judge my generated music")
+tile(s, 0.5, 2.3, 3.9, 2.4, "Genre lab code, reused", "68 features", "Plus his 5 classifiers, trained on real pieces only", 30)
+tile(s, 4.72, 2.3, 3.9, 2.4, "Real test pieces", "58%", "Right composer (chance 20%)", 30)
+tile(s, 8.93, 2.3, 3.9, 2.4, "Generated pieces", "30%", "Both models (chance 20%)", 30)
+text(s, 0.5, 5.1, 12.3, 0.9, "Likelihood scores looked good (65%), but an independent judge finds little composer style.", 18, False, GREY)
+output_bar(s, "An independent check changed the conclusion")
+
+# 7c. novelty ----------------------------------------------------------------------------------
+s = new_slide("Style", "Does it copy?", "Share of 4-note patterns that also appear in the training pieces")
+tile(s, 0.5, 2.3, 3.9, 2.4, "Real test pieces", "1.7%", None, 36)
+tile(s, 4.72, 2.3, 3.9, 2.4, "n-gram", "82%", "Mostly copied", 36)
+tile(s, 8.93, 2.3, 3.9, 2.4, "Transformer", "0.1%", "New, but less composer-like", 36)
+text(s, 0.5, 5.1, 12.3, 0.9, "The n-gram looks like the composer because it copies.", 18, False, GREY)
+output_bar(s, "Style by copying, or novelty without style")
+
 # 8. app --------------------------------------------------------------------------------------
 s = new_slide("App", "Make a piece in the browser")
 for i, (n, big, sm) in enumerate([("1", "Choose", "a composer"), ("2", "Set", "length and creativity"), ("3", "Press", "Compose")]):
@@ -263,12 +279,12 @@ for i, (n, big, sm) in enumerate([("1", "Choose", "a composer"), ("2", "Set", "l
 tile(s, 0.5, 4.5, 3.9, 1.5, "Listen", "Play it", None, 26)
 tile(s, 4.72, 4.5, 3.9, 1.5, "Save", "Download MIDI", None, 26)
 tile(s, 8.93, 4.5, 3.9, 1.5, "See", "Piano roll", None, 26)
-output_bar(s, "Same seed gives the same piece")
+output_bar(s, "Also: two composers side by side, or continue your own MIDI melody")
 
 # 9. limits -----------------------------------------------------------------------------------
 s = new_slide("Summary", "Summary")
 tile(s, 0.5, 2.0, 6.0, 2.6, "Done", "A working composer", "Real data, two models and a web app.", 32)
-tile(s, 6.83, 2.0, 6.0, 2.6, "Next", "More testing", "More training runs, and a listening test with people.", 32)
+tile(s, 6.83, 2.0, 6.0, 2.6, "Next", "More testing", "A listening test with people, and a richer audio judge.", 32)
 if not FULL:
     text(s, 0.5, 5.0, 12.3, 1.0, "Thank you. Questions?", 28, True)
 

@@ -60,6 +60,7 @@ python scripts/evaluate_composer.py          # held-out perplexity and composer 
 python scripts/evaluate_transformer.py       # same, for the Transformer
 python scripts/creativity_study.py           # 150 generated pieces, creativity vs. repetition
 python scripts/transformer_seeds.py          # trains seeds 1-4 (about 8 min each) and evaluates all five seeds
+python scripts/context_ablation.py           # Transformer context-length ablation (about 30 min)
 python scripts/style_stats.py                # style histograms and novelty (copied n-grams), no classifier
 python scripts/composer_scaling.py           # genre-lab scaling experiment on composer audio
 python scripts/composer_augmentation.py      # genre-lab augmentation experiment on composer audio
@@ -96,7 +97,8 @@ The team is now two people, and the work was redivided: **Arvind Sharma owns eve
 | Genre classification lab (Music4All, PI1 to PI5) | Done (Sunghun) |
 | Independent audio check (genre-lab features + classifiers trained on real pieces) | Done: SVM reaches 58% piece accuracy on real test pieces but recognises the requested composer in only 30% of generated pieces for both models (chance 20%) |
 | Listening test | Code ready, no participants |
-| Side-by-side generation, prompt continuation | Not done |
+| Side-by-side generation (two composers, same settings) and prompt continuation (upload a MIDI melody; either model continues it) | Done (app modes; test `test_prompt_continuation`) |
+| Transformer context-length ablation (inference-time window, 3 seeds) | Done (`scripts/context_ablation.py`) |
 
 Limitations: the n-gram and the audio check are single runs (only the Transformer has seeds); Debussy has only 2 test pieces; generated pieces are "recognised" by the same models that produced them, so that number is circular; Transformer perplexity is over a factorised distribution and is not strictly like-for-like with the n-gram.
 
