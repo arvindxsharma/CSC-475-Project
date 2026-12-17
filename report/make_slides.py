@@ -3,6 +3,8 @@
 Run: python report/make_slides.py   -> report/composer_slides.pptx
 (requires python-pptx; convert to PDF with: soffice --headless --convert-to pdf)
 """
+import json
+import os
 import random
 import subprocess
 import sys
@@ -16,7 +18,10 @@ from pptx.util import Emu, Inches, Pt
 
 HERE = Path(__file__).parent
 FIG = HERE / "figs"
-OUT = HERE / "composer_slides.pptx"
+FULL = os.environ.get("FULL") == "1"   # FULL=1: intro + composer + genre slides + demo video + closing
+OUT = HERE / ("CSC475_Final_Presentation.pptx" if FULL else "composer_slides.pptx")
+GENRE_PDF = Path.home() / "Downloads" / "AI Classical Piano Composer — Genre Classification Lab.pdf"
+DEMO_URL = "https://drive.google.com/file/d/1c2H78hQ7jQi2cgfrNa_n-ygh0hgsqJiJ/view?usp=sharing"
 
 BG, DARK, TILE = RGBColor(0xF5, 0xF3, 0xEB), RGBColor(0x13, 0x38, 0x2B), RGBColor(0xE4, 0xEB, 0xDF)
 ACC, GREY, LIGHT = RGBColor(0x1B, 0x5E, 0x3F), RGBColor(0x55, 0x66, 0x5D), RGBColor(0x99, 0xB6, 0xA6)
@@ -89,6 +94,48 @@ def arrow(slide, x, y):
     a.fill.solid(); a.fill.fore_color.rgb = LIGHT; a.line.fill.background(); a.shadow.inherit = False
 
 
+# 0. introduction (full deck only) -------------------------------------------------------------
+if FULL:
+    s = prs.slides.add_slide(BLANK)
+    s.background.fill.solid(); s.background.fill.fore_color.rgb = BG
+    rect(s, 8.2, 0, 5.133, 7.5, DARK)
+    random.seed(9)
+    for gy in (1.5, 3.0, 4.5, 6.0):
+        rect(s, 8.2, gy, 5.133, 0.012, RGBColor(0x2C, 0x55, 0x45))
+    xx = 8.5
+    while xx < 13.0:
+        yy = random.uniform(1.3, 5.7); hh = random.uniform(0.25, 0.9)
+        rect(s, xx, yy, 0.07, hh, random.choice([LIGHT, RGBColor(0x7F, 0xBF, 0x6A), RGBColor(0xE6, 0xF5, 0xB0)]))
+        xx += 0.115
+    text(s, 0.7, 0.8, 7, 0.3, "CSC 475  /  FALL 2026  /  UNIVERSITY OF VICTORIA", 12, True, ACC)
+    text(s, 0.7, 1.7, 7.2, 1.9, "AI Classical\nPiano Composer", 46, True)
+    text(s, 0.7, 3.75, 7.2, 0.5, "Composer generation and genre classification", 18, False, GREY)
+    rect(s, 0.7, 4.7, 7.0, 0.012, LIGHT)
+    text(s, 0.7, 4.95, 3.4, 0.3, "Arvind Sharma", 18, True)
+    text(s, 0.7, 5.3, 3.4, 0.3, "V01098252", 14, False, GREY)
+    text(s, 0.7, 5.65, 3.4, 0.3, "Composer generation and web app", 12, False, GREY)
+    text(s, 4.2, 4.95, 3.5, 0.3, "Sunghun Cho", 18, True)
+    text(s, 4.2, 5.3, 3.5, 0.3, "V01114159", 14, False, GREY)
+    text(s, 4.2, 5.65, 3.5, 0.3, "Genre classification lab", 12, False, GREY)
+
+if FULL:
+    # combined agenda (replaces both the composer agenda and the genre agenda)
+    s = prs.slides.add_slide(BLANK)
+    s.background.fill.solid(); s.background.fill.fore_color.rgb = DARK
+    text(s, 0.9, 0.9, 4.5, 0.8, "Agenda", 38, True, BG)
+    text(s, 0.9, 1.7, 4.5, 0.4, "Composer, genre lab and demo", 16, False, LIGHT)
+    cols = [("PART 1  /  COMPOSER  /  ARVIND", ["Real data: PianoCoRe MIDI", "Two models: n-gram and Transformer",
+                                               "Results on held-out pieces", "Creativity control", "App walkthrough"]),
+            ("PART 2  /  GENRE LAB  /  SUNGHUN", ["Load data and extract features", "Train and compare classifiers",
+                                                  "Compare training sizes", "Run audio augmentation", "Demo video"])]
+    for c, (head, items_) in enumerate(cols):
+        x0 = 5.6 + c * 3.8
+        text(s, x0, 0.9, 3.6, 0.3, head, 11, True, RGBColor(0x7F, 0xBF, 0x6A))
+        for i, it in enumerate(items_):
+            y0 = 1.55 + i * 1.0
+            text(s, x0, y0, 0.6, 0.4, f"{i + 1 + c * 5:02d}", 18, True, LIGHT)
+            text(s, x0 + 0.65, y0 + 0.03, 2.95, 0.7, it, 15, True, BG)
+
 # 1. title ------------------------------------------------------------------------------------
 s = prs.slides.add_slide(BLANK)
 s.background.fill.solid(); s.background.fill.fore_color.rgb = BG
@@ -101,7 +148,7 @@ while x < 12.9:  # little piano-roll "notes"
     y = random.uniform(1.4, 5.6); h = random.uniform(0.25, 0.9)
     rect(s, x, y, 0.07, h, random.choice([LIGHT, RGBColor(0x7F, 0xBF, 0x6A), RGBColor(0xE6, 0xF5, 0xB0)]))
     x += 0.115
-text(s, 0.7, 1.0, 5, 0.3, "AI CLASSICAL PIANO COMPOSER", 12, True, ACC)
+text(s, 0.7, 1.0, 5, 0.3, "PART 1  /  COMPOSER" if FULL else "AI CLASSICAL PIANO COMPOSER", 12, True, ACC)
 text(s, 0.7, 2.55, 5.8, 1.7, "Composer\nStudio", 44, True)
 text(s, 0.7, 4.45, 5.8, 0.4, "Style-conditioned piano generation", 18, False, GREY)
 text(s, 0.7, 6.0, 5, 0.3, "Arvind Sharma", 16, True)
@@ -120,26 +167,12 @@ for i, it in enumerate(items):
     text(s, 7.2, y + 0.05, 5.6, 0.5, it, 20, True)
 
 # 3. data -------------------------------------------------------------------------------------
-s = new_slide("Data", "Real piano performances, split by piece", "PianoCoRe MIDI, fetched by HTTP range requests (no 2.9 GB download)")
-tile(s, 0.5, 2.3, 3.9, 1.7, "Pieces", "408", "five composers")
-tile(s, 4.72, 2.3, 3.9, 1.7, "Notes", "1.58 million", "performed MIDI notes")
-tile(s, 8.93, 2.3, 3.9, 1.7, "Split", "By piece", "train / test, no leakage")
-rows = [("Composer", "Train", "Test"), ("Bach", "89", "14"), ("Beethoven", "88", "17"), ("Chopin", "83", "18"),
-        ("Mozart", "59", "11"), ("Debussy", "27", "2")]
-tbl = s.shapes.add_table(len(rows), 3, Inches(0.5), Inches(4.3), Inches(6.2), Inches(2.0)).table
-for r, row in enumerate(rows):
-    for c, v in enumerate(row):
-        cell = tbl.cell(r, c)
-        cell.fill.solid(); cell.fill.fore_color.rgb = DARK if r == 0 else (TILE if r % 2 else BG)
-        cell.text = v
-        p = cell.text_frame.paragraphs[0]
-        p.runs[0].font.size, p.runs[0].font.name = Pt(13), FONT
-        p.runs[0].font.bold = r == 0
-        p.runs[0].font.color.rgb = BG if r == 0 else DARK
-        p.alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.CENTER
-text(s, 7.2, 4.4, 5.6, 1.8, "Pieces from the same work never appear in both train and test.\n\n"
-     "Debussy has only 2 test pieces, so its numbers are anecdotal.", 15, False, GREY)
-output_bar(s, "408 MIDI files, train and test sets per composer")
+s = new_slide("Data", "Real piano music")
+tile(s, 0.5, 2.3, 3.9, 2.2, "Pieces", "408", "real piano pieces", 36)
+tile(s, 4.72, 2.3, 3.9, 2.2, "Composers", "5", "Bach, Beethoven, Chopin, Mozart, Debussy", 36)
+tile(s, 8.93, 2.3, 3.9, 2.2, "Notes", "1.6 million", "to learn from", 36)
+text(s, 0.5, 5.0, 12.3, 0.6, "346 pieces to train on, 62 kept aside for testing.", 20, False, GREY)
+output_bar(s, "Test pieces are never used for training")
 
 # 4. tokens -----------------------------------------------------------------------------------
 s = new_slide("Tokens", "Turn notes into four-part tokens", "Every note becomes one token on a 16th-note grid")
@@ -154,32 +187,57 @@ text(s, 0.5, 5.1, 12.3, 1.0, "Pitch is stored as a step, so a piece sounds the s
 output_bar(s, "213,248 possible tokens; transposition-invariant")
 
 # 5. models -----------------------------------------------------------------------------------
-s = new_slide("Models", "Two generators, same tokens", "Both are trained once per composer and sampled with a creativity setting")
-tile(s, 0.5, 2.1, 6.0, 2.0, "Baseline", "n-gram (Markov)",
-     "One model per composer. Context orders 0 to 3 with back-off to shorter contexts.", 22)
-tile(s, 6.83, 2.1, 6.0, 2.0, "Neural", "Composer-conditioned Transformer",
-     "4 layers, width 256, 3.3 M parameters. A composer embedding is added at every position; "
-     "four softmax heads predict the four token fields. Trained once in about 8 minutes on an Apple GPU.", 22)
-img = png("architecture")
-text(s, 0.5, 4.35, 5, 0.3, "Pipeline", 12, True, ACC)
-s.shapes.add_picture(str(img), Inches(0.5), Inches(4.7), width=Inches(6.2))
-text(s, 7.2, 4.8, 5.6, 1.5, "Creativity c in [0, 1] sets the sampling temperature T = 0.4 + 1.4c. "
-     "For the n-gram, c also sets the chance of dropping to a shorter context.", 17, False, GREY)
+s = new_slide("Models", "Two ways to write music")
+tile(s, 0.5, 2.3, 6.0, 2.6, "Simple", "n-gram", "Guesses the next note from the last few notes.", 36)
+tile(s, 6.83, 2.3, 6.0, 2.6, "Neural network", "Transformer", "Learns from all five composers in one model.", 36)
+text(s, 0.5, 5.3, 12.3, 0.6, "Creativity slider: low is safe, high is more surprising.", 20, False, GREY)
+output_bar(s, "Both models write notes one at a time")
 
 # 6. results ----------------------------------------------------------------------------------
-s = new_slide("Results", "The Transformer fits real music far better", "62 held-out pieces; lower perplexity is better")
-tile(s, 0.5, 2.3, 3.9, 2.2, "Median perplexity", "497 vs 2,176", "Transformer vs best n-gram (order 1). Lower on all 62 pieces.", 28)
-tile(s, 4.72, 2.3, 3.9, 2.2, "Composer recognition", "66.1% vs 64.5%", "Transformer 41/62, n-gram 40/62. Chance is 20%.", 28)
-tile(s, 8.93, 2.3, 3.9, 2.2, "Generation time", "1 to 5 s", "for a 30-second piece", 28)
-text(s, 0.5, 4.85, 12.3, 1.5, "Higher n-gram orders did worse than order 1 (2,176 → 2,639 at order 3): four-field tokens make long contexts sparse.\n\n"
-     "Limitation: each model is a single training run with one seed and no error bars. The perplexity gap is large; "
-     "the one-piece recognition difference is within noise.", 15, False, GREY)
-output_bar(s, "Perplexity and recognition from one run; multi-seed runs are future work")
+s = new_slide("Results", "The Transformer is better", "Tested on 62 pieces it never saw")
+tile(s, 0.5, 2.3, 3.9, 2.4, "Perplexity (lower is better)", "497 vs 2,176", "Transformer vs n-gram", 30)
+tile(s, 4.72, 2.3, 3.9, 2.4, "Guess the composer", "66% vs 65%", "Chance would be 20%", 30)
+tile(s, 8.93, 2.3, 3.9, 2.4, "Speed", "1 to 5 seconds", "for a 30-second piece", 30)
+text(s, 0.5, 5.1, 12.3, 0.6, "Each model was trained once, so small gaps may be luck.", 18, False, GREY)
+output_bar(s, "Much better fit, about the same composer guessing")
+
+# 6b. who is recognised ----------------------------------------------------------------------
+def confusion_png():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import pandas as pd
+    real = HERE.parent / "results" / "real"
+    ng = json.loads((real / "heldout_summary.json").read_text())
+    comps = list(ng["confusion"])
+    mats = {"n-gram": np.array([[ng["confusion"][r][c] for c in comps] for r in comps])}
+    d = pd.read_csv(real / "transformer_per_piece.csv")
+    mats["Transformer"] = pd.crosstab(d.composer, d.pred).reindex(index=comps, columns=comps, fill_value=0).to_numpy()
+    fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.1), facecolor="#F5F3EB")
+    for ax, (name, m) in zip(axs, mats.items()):
+        pct = m / np.maximum(m.sum(axis=1, keepdims=True), 1)
+        ax.imshow(pct, vmin=0, vmax=1, cmap="Greens")
+        ax.set(title=f"{name}  ({np.trace(m)}/{m.sum()} correct)", xlabel="Predicted", ylabel="True",
+               xticks=range(5), yticks=range(5), xticklabels=comps, yticklabels=comps)
+        ax.tick_params(axis="x", rotation=40)
+        for i in range(5):
+            for j in range(5):
+                ax.text(j, i, m[i, j], ha="center", va="center", color="white" if pct[i, j] > .5 else "black")
+    plt.tight_layout()
+    out = FIG / "_cm.png"; fig.savefig(out, dpi=200, facecolor=fig.get_facecolor()); plt.close(fig)
+    return out
+
+
+s = new_slide("Results", "Guessing the composer", "Which composer's model fits each piece best?")
+s.shapes.add_picture(str(confusion_png()), Inches(0.5), Inches(2.2), height=Inches(4.1))
+text(s, 10.4, 2.5, 2.5, 3.5, "About 2 out of 3 are right.\n\nMozart is often mixed up with Beethoven.", 16, False, GREY)
+output_bar(s, "n-gram 64.5%, Transformer 66.1%: about the same")
 
 # 7. creativity -------------------------------------------------------------------------------
-s = new_slide("Creativity", "One slider trades repetition for surprise", "150 generated 30-second n-gram pieces, 10 per composer per setting")
-rows = [("Creativity", "Notes/s", "Distinct 3-patterns"), ("0.1", "8.76", "0.953"), ("0.5", "8.04", "0.987"),
-        ("0.9", "7.33", "0.989"), ("Real pieces", "6.83", "0.954")]
+s = new_slide("Creativity", "The creativity slider", "150 pieces written at three settings")
+rows = [("Setting", "Notes per second", "New patterns"), ("Low (0.1)", "8.8", "0.95"), ("Medium (0.5)", "8.0", "0.99"),
+        ("High (0.9)", "7.3", "0.99"), ("Real music", "6.8", "0.95")]
 tbl = s.shapes.add_table(len(rows), 3, Inches(0.5), Inches(2.4), Inches(5.6), Inches(2.4)).table
 for r, row in enumerate(rows):
     for c, v in enumerate(row):
@@ -187,38 +245,67 @@ for r, row in enumerate(rows):
         cell.fill.solid(); cell.fill.fore_color.rgb = DARK if r == 0 else (TILE if r % 2 else BG)
         cell.text = v
         p = cell.text_frame.paragraphs[0]
-        p.runs[0].font.size, p.runs[0].font.name = Pt(14), FONT
+        p.runs[0].font.size, p.runs[0].font.name = Pt(15), FONT
         p.runs[0].font.bold = r == 0
         p.runs[0].font.color.rgb = BG if r == 0 else DARK
         p.alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.CENTER
-text(s, 0.5, 5.0, 5.6, 1.4, "Higher creativity gives sparser, less repetitive music. At c = 0.1 the repetition level matches real pieces (0.953 vs 0.954).",
-     15, False, GREY)
+text(s, 0.5, 5.1, 5.6, 1.0, "Higher creativity: fewer notes and less repetition.", 18, False, GREY)
 s.shapes.add_picture(str(png("pianoroll")), Inches(6.5), Inches(2.3), width=Inches(6.3))
-text(s, 6.5, 6.05, 6.3, 0.3, "Generated pieces: Bach c=0.3, Chopin c=0.3 and c=0.9", 12, False, GREY)
-output_bar(s, "Creativity changes density and repetition in a measurable way")
+output_bar(s, "Low is safe. High is more surprising.")
 
 # 8. app --------------------------------------------------------------------------------------
-s = new_slide("App walkthrough", "Compose a piece in the browser", "Open the Composer tab:  streamlit run app.py")
-steps = [("1", "Choose", "Composer, length 10 to 120 s"), ("2", "Shape", "Creativity, tempo and seed"),
-         ("3", "Pick model", "n-gram or Transformer"), ("4", "Compose", "Click “Compose”")]
-for i, (n, big, sm) in enumerate(steps):
-    x = 0.5 + i * 3.15
-    tile(s, x, 2.3, 2.8, 2.0, f"Step {n}", big, sm, 24)
-    if i < 3:
-        arrow(s, x + 2.88, 3.2)
-tile(s, 0.5, 4.55, 4.0, 1.6, "Listen", "Browser playback", None, 22)
-tile(s, 4.67, 4.55, 4.0, 1.6, "Save", "MIDI download", None, 22)
-tile(s, 8.83, 4.55, 4.0, 1.6, "See", "Piano-roll view", None, 22)
-output_bar(s, "Same seed gives the same piece, so a demo is repeatable")
+s = new_slide("App", "Make a piece in the browser")
+for i, (n, big, sm) in enumerate([("1", "Choose", "a composer"), ("2", "Set", "length and creativity"), ("3", "Press", "Compose")]):
+    x = 0.5 + i * 4.3
+    tile(s, x, 2.3, 3.7, 1.9, f"Step {n}", big, sm, 30)
+    if i < 2:
+        arrow(s, x + 3.78, 3.1)
+tile(s, 0.5, 4.5, 3.9, 1.5, "Listen", "Play it", None, 26)
+tile(s, 4.72, 4.5, 3.9, 1.5, "Save", "Download MIDI", None, 26)
+tile(s, 8.93, 4.5, 3.9, 1.5, "See", "Piano roll", None, 26)
+output_bar(s, "Same seed gives the same piece")
 
 # 9. limits -----------------------------------------------------------------------------------
-s = new_slide("Wrap-up", "What works, and what comes next")
-tile(s, 0.5, 1.9, 6.0, 2.6, "Done", "End-to-end composer",
-     "Real PianoCoRe data, n-gram and Transformer models, perplexity and recognition evaluation, creativity study and a working web app.", 22)
-tile(s, 6.83, 1.9, 6.0, 2.6, "Limits and next steps", "Be honest about the evidence",
-     "Single training run, Debussy has 2 test pieces, factorised sampling is less repetitive than real music. "
-     "Next: multi-seed runs and a listening test.", 22)
-text(s, 0.5, 5.0, 12.3, 1.0, "Thank you. Questions?", 28, True)
+s = new_slide("Summary", "Summary")
+tile(s, 0.5, 2.0, 6.0, 2.6, "Done", "A working composer", "Real data, two models and a web app.", 32)
+tile(s, 6.83, 2.0, 6.0, 2.6, "Next", "More testing", "More training runs, and a listening test with people.", 32)
+if not FULL:
+    text(s, 0.5, 5.0, 12.3, 1.0, "Thank you. Questions?", 28, True)
+
+if FULL:
+    # Sunghun's genre slides, inserted as full-slide images
+    if GENRE_PDF.exists():
+        subprocess.run(["pdftoppm", "-r", "160", "-png", str(GENRE_PDF), str(FIG / "_genre")], check=True)
+        for img in sorted(FIG.glob("_genre-*.png")):
+            if img.stem.endswith("-2"):   # his agenda slide: replaced by the combined agenda
+                continue
+            g = prs.slides.add_slide(BLANK)
+            g.shapes.add_picture(str(img), 0, 0, width=prs.slide_width, height=prs.slide_height)
+    # demo video
+    s = new_slide("Demo", "Demo video", "A recorded walkthrough of the app: composing a piece and running the genre lab")
+    rect(s, 0.5, 2.5, 12.33, 2.1, TILE)
+    text(s, 0.8, 2.75, 3, 0.3, "WATCH", 12, True, ACC)
+    tb = text(s, 0.8, 3.15, 11.7, 0.6, DEMO_URL, 20, True, ACC)
+    tb.text_frame.paragraphs[0].runs[0].hyperlink.address = DEMO_URL
+    text(s, 0.8, 3.95, 11.7, 0.4, "Google Drive link (click to open)", 14, False, GREY)
+    text(s, 0.5, 5.0, 12.3, 1.0, "Live app:  streamlit run app.py   (Composer tab and Genre classification lab tab)", 16, False, GREY)
+    # closing
+    s = prs.slides.add_slide(BLANK)
+    s.background.fill.solid(); s.background.fill.fore_color.rgb = DARK
+    text(s, 0.9, 2.6, 11.5, 1.0, "Thank you. Questions?", 44, True, BG)
+    text(s, 0.9, 3.9, 11.5, 0.5, "Arvind Sharma (V01098252)   ·   Sunghun Cho (V01114159)", 18, False, LIGHT)
+    text(s, 0.9, 4.4, 11.5, 0.5, "AI Classical Piano Composer  ·  CSC 475  ·  Fall 2026", 14, False, LIGHT)
+
+if FULL:
+    # Keep the talk to about 15 minutes: drop the composer agenda, divider and token slides
+    # (token details are summarised on the models slide).
+    skip = ("Composer walkthrough", "Style-conditioned piano generation", "Turn notes into four-part tokens")
+    ids = prs.slides._sldIdLst
+    for sld_id, slide in list(zip(list(ids), list(prs.slides))):
+        txt = " ".join(sh.text_frame.text for sh in slide.shapes if sh.has_text_frame)
+        if any(k in txt for k in skip):
+            prs.part.drop_rel(sld_id.rId)
+            ids.remove(sld_id)
 
 prs.save(OUT)
 print("saved", OUT)

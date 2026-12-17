@@ -59,6 +59,8 @@ python scripts/train_transformer.py          # about 8 minutes on an Apple GPU
 python scripts/evaluate_composer.py          # held-out perplexity and composer recognition (n-gram)
 python scripts/evaluate_transformer.py       # same, for the Transformer
 python scripts/creativity_study.py           # 150 generated pieces, creativity vs. repetition
+python scripts/transformer_seeds.py          # trains seeds 1-4 (about 8 min each) and evaluates all five seeds
+python scripts/audio_composer_classifier.py  # independent audio check; reuses the genre lab (needs NUMBA_CPU_NAME=generic on some Macs; the script sets it)
 ```
 
 Results are written to `results/real/`. The trained models, data and results are not stored in git.
@@ -78,20 +80,22 @@ The clips and answer key are generated; **no participants have taken the test, s
 
 ## Final status (December 2026)
 
-The team is now two people, and the work was redivided: **Arvind Sharma owns everything related to the composer** (data preparation and tokenisation, n-gram baseline, Transformer, creativity control, evaluation, web app) and **Sunghun Cho owns the genre classification lab** (PI1 to PI5 of the Music4All pipeline). The original Chris work packages (data preparation, listening test) were absorbed by Arvind; the listening test and the composer classifier (original WP6/WP7) were **not done** and are listed as future work.
+The team is now two people, and the work was redivided: **Arvind Sharma owns everything related to the composer** (data preparation and tokenisation, n-gram baseline, Transformer, creativity control, evaluation, web app) and **Sunghun Cho owns the genre classification lab** (PI1 to PI5 of the Music4All pipeline). The original Chris work packages (data preparation, listening test) were absorbed by Arvind. The composer classifier (original WP6) is now implemented as an **independent audio check** that reuses Sunghun's genre-lab code unchanged (`scripts/audio_composer_classifier.py`); the listening test is implemented but has no participants.
 
 | Component | Status |
 |---|---|
 | PianoCoRe data (408 pieces, 5 composers, split by piece) | Done |
 | n-gram baseline with creativity control | Done |
 | Composer-conditioned Transformer (3.3 M parameters) | Done |
-| Held-out evaluation (62 test pieces) | Done: median perplexity 497 (Transformer) vs. 2,176 (best n-gram); composer recognition 66.1% vs. 64.5% (chance 20%); single training run, no error bars |
+| Held-out evaluation (62 test pieces) | Done: median perplexity 497 (Transformer) vs. 2,176 (best n-gram); composer recognition 66.1% vs. 64.5% (chance 20%); the Transformer comparison is repeated over five training seeds (`scripts/transformer_seeds.py`, results in `results/real/transformer_seeds_summary.json`) |
 | Creativity study (150 generated pieces) | Done |
 | Streamlit app (playback, MIDI download, piano roll, model choice) | Done |
 | Genre classification lab (Music4All, PI1 to PI5) | Done (Sunghun) |
-| Listening test, composer classifier, side-by-side generation | Not done |
+| Independent audio check (genre-lab features + classifiers trained on real pieces) | Done: SVM reaches 58% piece accuracy on real test pieces but recognises the requested composer in only 30% of generated pieces for both models (chance 20%) |
+| Listening test | Code ready, no participants |
+| Side-by-side generation, prompt continuation | Not done |
 
-Limitations: one training run per model; Debussy has only 2 test pieces; generated pieces are "recognised" by the same models that produced them, so that number is circular; Transformer perplexity is over a factorised distribution and is not strictly like-for-like with the n-gram.
+Limitations: the n-gram and the audio check are single runs (only the Transformer has seeds); Debussy has only 2 test pieces; generated pieces are "recognised" by the same models that produced them, so that number is circular; Transformer perplexity is over a factorised distribution and is not strictly like-for-like with the n-gram.
 
 ---
 

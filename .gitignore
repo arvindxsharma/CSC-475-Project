@@ -11,6 +11,3 @@ report/*.aux
 report/*.log
 report/*.bbl
 report/*.blg
-listening_test/clips/
-listening_test/responses/
-report/figs/_*.png
