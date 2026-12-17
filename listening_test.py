@@ -26,8 +26,8 @@ if st.session_state.get("done"):
     st.success("Thank you! Your answers have been saved. You can close this page.")
     st.stop()
 
-st.write(f"You will hear {len(files)} short piano clips (about 20 seconds each). Some are real recordings of "
-         "classical pieces and some are written by a computer; you are not told which. For each clip, rate how "
+st.write(f"You will hear {len(files)} short piano clips (about 20 seconds each). Some are real classical pieces and some are written by a computer; "
+         "all are played by the same simple computer piano sound, and you are not told which is which. For each clip, rate how "
          "**plausible** it sounds as real, human-composed piano music (1 = not at all, 5 = completely), and "
          "guess which composer it is closest to.")
 pid = st.session_state.setdefault("pid", uuid.uuid4().hex[:8])

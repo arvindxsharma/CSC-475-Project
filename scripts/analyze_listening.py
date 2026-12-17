@@ -30,6 +30,16 @@ print(by_src.to_string(), "\n\nMean plausibility by composer and source\n", by_c
 print(f"\nMean listener agreement on composer guess: {agree:.2f} (chance-level ~0.2-0.3)")
 if n < 10:
     print(f"WARNING: only {n} participants; the plan called for at least 10.")
+# participant-level paired comparison: mean plausibility of real minus generated, bootstrap 95% CI over participants
+import numpy as np
+pp = r.pivot_table(index="participant", columns="source", values="plausibility", aggfunc="mean")
+rng = np.random.default_rng(0)
+for gen in [c for c in pp.columns if c != "real"]:
+    d = (pp["real"] - pp[gen]).dropna().values
+    if len(d) >= 2:
+        boots = [rng.choice(d, len(d)).mean() for _ in range(5000)]
+        print(f"real minus {gen}: {d.mean():+.2f} plausibility points, 95% bootstrap CI "
+              f"[{np.percentile(boots, 2.5):+.2f}, {np.percentile(boots, 97.5):+.2f}] over {len(d)} participants")
 by_src.to_csv(ROOT / "results" / "real" / "listening_summary.csv")
 
 fig, ax = plt.subplots(1, 2, figsize=(7, 2.8))
