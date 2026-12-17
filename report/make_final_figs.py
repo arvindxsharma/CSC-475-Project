@@ -80,3 +80,18 @@ if sp.exists():
     ax[1].set_xlabel("training seed"); ax[1].set_ylabel("composer recognition"); ax[1].set_ylim(0, 1)
     fig.tight_layout(pad=.3); fig.savefig(out / "seeds.pdf"); plt.close(fig)
 print("ok")
+
+# 4. style statistics and novelty
+st = json.load(open(R / "style_stats.json"))
+names = ["real test", "n-gram", "Transformer"]
+fig, ax = plt.subplots(1, 2, figsize=(3.4, 1.55))
+ax[0].bar(range(3), [st[n]["nearest_composer_accuracy"] for n in names], color=["#4c72b0", "#dd8452", "#55a868"])
+ax[0].axhline(.2, ls="--", lw=.6, color="gray"); ax[0].set_ylim(0, 1)
+ax[0].set_xticks(range(3), ["Real", "n-gram", "Transf."], fontsize=5.5); ax[0].set_title("Nearest composer by\nstyle histograms", fontsize=6)
+w = .26
+for j, n in enumerate(names):
+    ax[1].bar(np.arange(3) + (j - 1) * w, [st[n][f"copy_rate_{k}"] for k in (4, 8, 16)], w, label=n,
+              color=["#4c72b0", "#dd8452", "#55a868"][j])
+ax[1].set_xticks(range(3), ["4-gram", "8-gram", "16-gram"], fontsize=5.5); ax[1].set_ylim(0, 1)
+ax[1].set_title("Share found in\ntraining pieces", fontsize=6); ax[1].legend(fontsize=5, frameon=False)
+fig.tight_layout(pad=.3); fig.savefig(out / "style_novelty.pdf"); plt.close(fig)

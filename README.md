@@ -60,6 +60,9 @@ python scripts/evaluate_composer.py          # held-out perplexity and composer 
 python scripts/evaluate_transformer.py       # same, for the Transformer
 python scripts/creativity_study.py           # 150 generated pieces, creativity vs. repetition
 python scripts/transformer_seeds.py          # trains seeds 1-4 (about 8 min each) and evaluates all five seeds
+python scripts/style_stats.py                # style histograms and novelty (copied n-grams), no classifier
+python scripts/composer_scaling.py           # genre-lab scaling experiment on composer audio
+python scripts/composer_augmentation.py      # genre-lab augmentation experiment on composer audio
 python scripts/audio_composer_classifier.py  # independent audio check; reuses the genre lab (needs NUMBA_CPU_NAME=generic on some Macs; the script sets it)
 ```
 
