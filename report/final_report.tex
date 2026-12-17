@@ -1,0 +1,201 @@
+% CSC 475 Final Report, ISMIR 2024 template
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{ismir,amsmath,cite,url}
+\usepackage{graphicx}
+\usepackage{color}
+\usepackage{booktabs,array}
+\usepackage{microtype}
+
+\renewcommand{\permission}{}
+\newcommand{\stdone}{\textbf{Done}}
+\newcommand{\stpart}{\textbf{Partial}}
+\newcommand{\stpend}{\textbf{Pending}}
+% numbers from the five-seed Transformer study (scripts/transformer_seeds.py)
+\input{seed_numbers}
+
+\title{AI Classical Piano Composer: Style-Conditioned Generation with an Independent Audio Check}
+
+\twoauthors
+  {Arvind Sharma} {University of Victoria\\ {\tt V01098252}}
+  {Sunghun Cho} {University of Victoria\\ {\tt V01114159}}
+
+\def\authorname{A. Sharma and S. Cho}
+
+\sloppy
+
+\begin{document}
+\maketitle
+\begin{abstract}
+We built a web application that writes short piano pieces in the style of a chosen classical composer, together with an audio genre-classification lab, and used the lab's features and classifiers as an independent judge of the generated music. Using 408 real PianoCoRe pieces by five composers (split by piece into 346 for training and 62 for testing), we trained a per-composer n-gram baseline and a composer-conditioned Transformer. Across five training seeds the Transformer reaches a median held-out perplexity of \seedpplmean{} $\pm$ \seedpplstd{}, against 2,176 for the best n-gram, and is better on every test piece for every seed; a likelihood-based composer check is right for \seedrecmean{}\% $\pm$ \seedrecstd{}\% of pieces (n-gram 64.5\%, chance 20\%). Because that check uses the generators' own likelihoods, we added an independent test: real pieces are rendered to audio, described with the genre lab's 68 librosa features, and a classifier chosen by grouped cross-validation reaches 58\% piece-level accuracy on real test pieces, but recognises the requested composer in only 30\% of generated pieces for both models (chance 20\%, 95\% interval 19--44\%). Generated pieces therefore carry much less composer-specific information than likelihood-based recognition suggested. The report gives each author's individual results, the status of every performance indicator, and what did not work.
+\end{abstract}
+
+\section{Introduction}\label{sec:introduction}
+Two years ago there was news that a previously unknown piece by Mozart had been discovered. That made us curious about a different question: can a model write completely \emph{new} works in the style of Mozart, and of other famous composers? Our system takes a composer, a length and a creativity level and returns a piano piece that can be played in the browser and downloaded as MIDI.
+
+The project had three members; one left during the term, and the work was redivided between the two remaining graduate students. \textbf{Arvind Sharma} owns everything on the composer side: the PianoCoRe data pipeline, tokenisation, the n-gram and Transformer generators, the creativity control, the evaluation and the web application. \textbf{Sunghun Cho} owns the genre-classification lab on Music4All, which contributes the audio features and classifiers. The listening test that was planned for the third member is implemented but has no participants, so we report no human ratings.
+
+Our contributions are: (i) a transposition-invariant four-field token representation for composer-conditioned piano generation; (ii) a controlled comparison of an n-gram model and a Transformer on the same real data, with five training seeds; (iii) an \emph{independent} audio-based evaluation of generated music that reuses the genre lab's code, linking the two halves of the project; and (iv) a Streamlit app that exposes both parts. We pay particular attention to what the results do \emph{not} show.
+
+\section{Related Work}\label{sec:related}
+\textbf{Symbolic music generation.} Statistical approaches model music as Markov sequences; our baseline follows this line, with Witten--Bell smoothing~\cite{WittenBell91} for unseen events. Deep learning later became dominant~\cite{Briot20}: DeepBach~\cite{Hadjeres17} generates Bach chorales with user steering, and Music Transformer~\cite{Huang19}, built on the Transformer architecture~\cite{Vaswani17}, captures long-term structure in piano music with relative attention. Pop Music Transformer~\cite{Huang20} and Compound Word Transformer~\cite{Hsiao21} introduce beat-based and grouped tokens, Oore et al.~\cite{Oore20} address expressive performance, and MidiTok~\cite{Fradet21} offers reusable tokenisers. We instead condition on a \emph{selectable composer}, expose it through a web interface, and judge the output with an audio classifier.
+
+\textbf{Datasets.} MAESTRO~\cite{Hawthorne19} and GiantMIDI-Piano~\cite{Kong22} provide piano performances. PianoCoRe~\cite{Borovik26} unifies several corpora into 250,046 performances of 5,625 pieces by 483 composers, the largest composer-annotated piano MIDI collection. Music4All~\cite{Santana20} offers 30-second clips with genre tags for 109,269 songs.
+
+\textbf{Audio classification and evaluation.} Genre classification from timbral features goes back to Tzanetakis and Cook~\cite{Tzanetakis02}; our genre lab uses librosa~\cite{McFee15} and scikit-learn~\cite{Pedregosa11}. Pitch shifting and time stretching help in related tasks~\cite{Schlueter15,Salamon17,McFee15b}. Sturm~\cite{Sturm14} is the key caution for both halves: accuracy can come from confounds rather than musical understanding. We therefore split by \emph{piece}, check which features a classifier relies on, and do not treat a generator's own likelihood as evidence of style.
+
+\section{Data and Methods}\label{sec:methods}
+\textbf{PianoCoRe.} From \texttt{metadata.csv}~\cite{Borovik26} we kept five composers (Bach, Mozart, Beethoven, Chopin, Debussy), only deduplicated (\texttt{tier\_b}) performances labelled ``high quality'' with 200 or more notes, and one performance per composition: 408 pieces (1.58\,M notes). We used the dataset's piece-level \texttt{split}: 346 training and 62 test pieces (test: Bach 14, Beethoven 17, Chopin 18, Debussy 2, Mozart 11; Debussy has only 31 compositions). Only these files were fetched from the 2.9\,GB archive, by HTTP range requests.
+
+\textbf{Tokens.} Notes are quantised to a 16th-note grid. Each note becomes a token $t=(\Delta p, g, d, v)$: pitch change from the previous note (clipped to $\pm24$, 49 values), gap since the previous onset (0--16, 0 for chords), duration (1--32) and velocity bucket (8 values), giving $49\cdot17\cdot32\cdot8 = 213{,}248$ possible tokens. Relative pitch makes the representation transposition-invariant. Tempo is ignored when reading, so time is in beats.
+
+\textbf{n-gram baseline.} For each composer we keep count tables $C_k(t\mid h_k)$ for context lengths $k=0,\dots,3$. Generation samples the next token from the longest context seen in training (back-off) with
+\begin{equation}
+P(t \mid h) \propto C_k(t \mid h)^{1/T}, \quad T = 0.4 + 1.4\,c,
+\end{equation}
+where $c\in[0,1]$ is the user's creativity; with probability $0.4\,c$ the model also drops to a shorter context. For evaluation, the likelihood uses interpolated Witten--Bell back-off from a uniform base distribution over all 213,248 tokens,
+\begin{equation}
+P_k(t\mid h) = \frac{C(h,t) + N_{1+}(h\cdot)\,P_{k-1}(t\mid h')}{C(h) + N_{1+}(h\cdot)},
+\end{equation}
+where $N_{1+}(h\cdot)$ is the number of distinct tokens seen after $h$ and $h'$ is $h$ without its oldest token, so unseen tokens never get zero probability.
+
+\textbf{Transformer.} A decoder-only Transformer~\cite{Vaswani17} over the same tokens: each token embeds as the sum of four field embeddings, a composer embedding and a position embedding are added at every position, and four softmax heads predict the four fields of the next token independently:
+\begin{equation}
+P(t_i\mid t_{<i},\text{composer}) = \prod_{f=1}^{4} \mathrm{softmax}(W_f\,\mathbf{h}_i)\big[t_i^{(f)}\big].
+\end{equation}
+It has 4 pre-norm layers, width 256, 4 heads, a 256-token context and 3.3\,M parameters, and is trained for 1,500 steps (batch 32, AdamW, one-cycle schedule, 1.37\,M training tokens, about 8 minutes on an Apple GPU) with settings fixed in advance, not tuned on the test pieces. Sampling uses the same creativity-to-temperature mapping.
+
+\textbf{Held-out metrics.} Per-token perplexity of a test piece $x_{1:N}$ under its own composer's model is
+\begin{equation}
+\mathrm{PPL} = \exp\!\Big(-\tfrac{1}{N}\textstyle\sum_{i=1}^{N}\log P(x_i\mid x_{<i})\Big),
+\end{equation}
+with pieces truncated to 1,500 tokens (the Transformer uses sliding windows of 256 tokens). \emph{Likelihood recognition} assigns each piece to the composer whose model gives the highest likelihood (chance 20\%).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figs/architecture_final.pdf}
+\caption{System overview. Both generators share one token representation. Orange boxes: the independent audio check, which reuses the genre lab's feature extractor and classifiers.}
+\label{fig:arch}
+\end{figure}
+
+\textbf{Independent audio check (the link between our parts).}\label{sec:link} Likelihood recognition is judged by the same models that generate the music, so it is partly circular. We therefore added a judge that never sees those likelihoods and that reuses the genre lab's code unchanged. (1) Every real piece is cut into non-overlapping 10-second windows (nominal 100\,BPM, at most 8 per piece) and rendered by a small additive synthesiser. (2) Each window is described by the genre lab's 68 librosa features. (3) The five genre-lab classifiers are compared by 5-fold cross-validation \emph{grouped by piece} on the training pieces only, and the best one (an RBF SVM) is fitted on all training windows. (4) On the 62 test pieces, window predictions are combined by majority vote into a piece-level prediction. (5) For each model we generate 10 thirty-second pieces per composer at $c=0.5$, cut them into three windows, and ask whether the requested composer is predicted. Binomial 95\% (Wilson) intervals are reported. As a confound check we list random-forest feature importances and re-evaluate without the tempo and loudness features.
+
+\textbf{Web app.} A Streamlit app offers composer, length (10--120\,s), creativity, tempo, seed and model (n-gram or Transformer) inputs, an audio preview, a MIDI download, a piano-roll view, the evaluation results, and the genre lab in a second tab.
+
+\section{Individual Section: Composer Generation and Evaluation (Arvind Sharma)}\label{sec:individual}
+\textbf{My objectives:} (1) composer-conditioned piano generation; (2) the web application; (3) the evaluation of both. \textbf{Done} = implemented and demonstrated; \textbf{Partial} = implemented but incomplete; \textbf{Pending} = not done.
+
+\textbf{Implementation.} I wrote the MIDI reader and writer, the tokeniser, the n-gram model with back-off and creativity control, the Transformer, the audio-preview synthesiser, the scripts that fetch the PianoCoRe subset, train and evaluate both models, and the Streamlit app. A 30-second piece takes 4--43\,ms with the n-gram and 0.8--5.2\,s with the Transformer, plus 0.2--0.4\,s to render the preview. Preprocessing all 408 files takes 51\,s. Automated tests pass (MIDI round-trip, seed determinism, pitch range, feature dimensions).
+
+\textbf{Held-out comparison, five seeds.} Table~\ref{tab:ppl} gives the 62-piece comparison. For the n-gram the overall median perplexity is 2,817 at order 0, 2,176 at order 1, 2,571 at order 2 and 2,639 at order 3: higher orders do \emph{worse} than order 1 because four-field tokens make long contexts sparse. Against this best order, the Transformer's median perplexity is \seedpplmean{} $\pm$ \seedpplstd{} (mean $\pm$ std over five training seeds, Figure~\ref{fig:seeds}), about four times lower, and it is lower on all \seedbettermin{} test pieces for every seed. The perplexity gain is therefore robust to the seed. The likelihood-recognition gain is not: the Transformer is right for \seedrecmean{}\% $\pm$ \seedrecstd{}\% of pieces over seeds (range \seedrecmin{}--\seedrecmax{}\%) against 64.5\% for the n-gram, a difference within seed-to-seed variation. For the seed-0 model, the Transformer is better for Bach (9/14) and Beethoven (14/17) but worse for Mozart (2/11), which it mostly mistakes for Beethoven (8/11), so a better fit does not simply give better composer discrimination.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{Median perplexity} & \multicolumn{2}{c}{Composer right}\\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Composer & Test & n-gram & Transf. & n-gram & Transf.\\
+\midrule
+Bach & 14 & 9,222 & 729 & 7 & 9\\
+Beethoven & 17 & 1,049 & 309 & 12 & 14\\
+Chopin & 18 & 4,800 & 702 & 14 & 14\\
+Debussy & 2 & 1,634 & 300 & 2 & 2\\
+Mozart & 11 & 2,571 & 572 & 5 & 2\\
+\midrule
+All (seed 0) & 62 & 2,176 & 497 & 40 & 41\\
+All, 5 seeds & 62 & 2,176 & \seedpplmean{}$\pm$\seedpplstd{} & 40 & \seedrecmean{}\%$\pm$\seedrecstd{}\\
+\bottomrule
+\end{tabular}
+\caption{Held-out comparison on 62 test pieces. Perplexity: median per-token value under the piece's own composer's model (lower is better; n-gram at its best order, 1). Composer right: pieces identified by likelihood. Rows above ``All, 5 seeds'' use the seed-0 Transformer.}
+\label{tab:ppl}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figs/seeds.pdf}
+\caption{Transformer trained with five seeds. Left: median perplexity (dashed: best n-gram). Right: likelihood composer recognition (dashed: n-gram; dotted: chance).}
+\label{fig:seeds}
+\end{figure}
+
+\textbf{Creativity study.} I generated 10 thirty-second n-gram pieces per composer at $c=0.1$, $0.5$ and $0.9$ (150 pieces) and compared them with the 62 real test pieces (Table~\ref{tab:creat}). Raising creativity lowers note density (8.8 to 7.3 notes/s) and raises the share of distinct 3-token patterns (0.953 to 0.989), meaning less repetition; at $c=0.1$ the repetition level matches real pieces (0.954). The Transformer at $c=0.5$ has a density (5.81 notes/s) closer to real music (6.83) than the n-gram (8.04), but no repeated 3-token pattern at all (1.000), probably because each field is sampled independently at temperature $1.1$. Likelihood recognition of the generated pieces is 100\%, which is circular: it shows only that the output is specific to the generating model.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Source & N & Notes/s & $|\Delta p|$ & Distinct 3-gr.\\
+\midrule
+n-gram $c=0.1$ & 50 & 8.76 & 9.66 & .953\\
+n-gram $c=0.5$ & 50 & 8.04 & 9.32 & .987\\
+n-gram $c=0.9$ & 50 & 7.33 & 9.50 & .989\\
+Transformer $c=0.5$ & 50 & 5.81 & 9.38 & 1.000\\
+Real test pieces & 62 & 6.83 & 9.91 & .954\\
+\bottomrule
+\end{tabular}
+\caption{Effect of creativity. $|\Delta p|$: mean absolute pitch step; Distinct 3-gr.: share of distinct 3-token patterns (low = repetitive). Real-piece density uses a nominal 100\,BPM.}
+\label{tab:creat}
+\end{table}
+
+\textbf{Independent audio check.} Table~\ref{tab:audio} and Figure~\ref{fig:audio} give the result of the check described in Section~\ref{sec:link}. By grouped cross-validation the SVM (52\%) and logistic regression (50\%) were best of the five genre-lab classifiers, ahead of random forest (47\%), $k$-NN (41\%) and Naive Bayes (37\%). On the 62 real test pieces the SVM reaches 50\% window accuracy and 58\% piece accuracy (chance 20\%), with most errors between neighbouring styles (Bach$\to$Beethoven 7, Beethoven$\to$Mozart 5). Removing tempo and loudness features leaves window accuracy unchanged (50\%), and the top random-forest features are chroma and spectral-contrast values, so the classifier is not simply reading speed or volume. On generated pieces, however, the requested composer is recognised for only 30\% of pieces for \emph{both} generators. With 50 pieces each, the 95\% interval is 19--44\%, which includes chance. Per-composer rates vary widely (n-gram: Chopin 60\%, Mozart 0\%; Transformer: Beethoven 70\%, Mozart and Debussy 0\%) but with 10 pieces per composer they are noisy. \textbf{The honest reading is that the generated music carries much less composer information than the 64--66\% likelihood recognition suggested.} The audio judge is itself modest (58\%), uses one simple synthesiser that removes real piano timbre, and Debussy has two test pieces, so it is a weak instrument; but it is independent of the generators, and it shows no evidence that either model captures composer style.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Pieces judged & N & Correct & 95\% interval\\
+\midrule
+Real test pieces & 62 & 58\% & 46--70\%\\
+n-gram, $c=0.5$ & 50 & 30\% & 19--44\%\\
+Transformer, $c=0.5$ & 50 & 30\% & 19--44\%\\
+Chance & & 20\% & \\
+\bottomrule
+\end{tabular}
+\caption{Independent audio check: share of pieces whose requested composer is predicted by the genre-lab SVM trained on real pieces. Intervals are Wilson 95\%.}
+\label{tab:audio}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figs/audio_check.pdf}
+\caption{Left: piece-level accuracy of the audio classifier on real test pieces and on generated pieces (bars: 95\% intervals; dashed line: chance, 20\%). Right: generated pieces by requested composer (10 pieces per bar).}
+\label{fig:audio}
+\end{figure}
+
+\textbf{Performance indicators.} Table~\ref{tab:pi} lists my indicators. All basic and expected indicators are done. The advanced creativity study is partial (repetition, density and independent classifier confidence are done; pitch-class and interval distributions and a context-length ablation are not), and side-by-side generation and prompt continuation were not built. A listening test was designed and its clips and analysis scripts exist, but no participants took it, so there are no human ratings.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{@{}p{0.7cm}p{4.0cm}>{\raggedright\arraybackslash}p{2.7cm}@{}}
+\toprule
+PI & Indicator & Status\\
+\midrule
+1.1 B & n-gram on real PianoCoRe, 5 composers, MIDI out & \stdone\\
+1.2 B & Creativity control; same seed, same piece & \stdone\\
+1.3 E & Transformer with composer token & \stdone\\
+1.4 E & Baseline vs.\ Transformer, with seeds & \stdone\ (Table~\ref{tab:ppl})\\
+1.5 E & Independent composer classifier & \stdone\ (Table~\ref{tab:audio})\\
+1.6 A & Creativity study, pitch-class stats & \stpart\ (Table~\ref{tab:creat})\\
+2.1 B & App: composer, length, creativity & \stdone\\
+2.2 B & Playback and MIDI download & \stdone\\
+2.3 E & Piano roll; model/dataset shown & \stdone\\
+2.4 E & Generation $<$10\,s per 30\,s piece & \stdone\ ($\le$5.2\,s)\\
+2.5 A & Side-by-side, prompt continuation & \stpend\\
+3.1 E & Listening test with participants & \stpart\ (code only)\\
+\bottomrule
+\end{tabular}
+\caption{Status of my performance indicators (B/E/A: basic/expected/advanced).}
+\label{tab:pi}
+\end{table}
+
+\textbf{What did not work and what I learned.} Higher-order n-gram contexts overfit, so order 1 was best. The Transformer's large perplexity gain did not translate into better composer recognition, and the audio judge shows its output is not clearly composer-specific. A first run on procedurally generated stand-in data validated the code but said nothing about real music. The 16th-note grid discards expressive timing, and the factorised output heads sample each field independently, which probably explains the absence of repeated patterns. Likelihood-based evaluation can mislead when judge and generator are the same model; the independent check was worth its extra work because it changed the conclusion. PianoCoRe has many performances per piece, so splits must be by piece; I fetched only the files I needed. Debussy has 31 compositions, so its estimates are weak. Perplexity needs smoothing for the n-gram because many held-out four-field tokens are unseen. Transposition augmentation would do nothing here because the tokens are already key-invariant. On the engineering side, librosa's beat tracker crashed on my Mac until numba was set to a generic CPU target. Finally, every comparison except the seed study comes from a single run.
+
+\input{sunghun_section}
+
+\section{Conclusion}\label{sec:conclusion}
+We built an end-to-end composer-conditioned piano generator with an n-gram baseline, a Transformer and a web app, and linked it to the audio genre lab through an independent composer classifier. The Transformer fits held-out pieces about four times better than the best n-gram, consistently across five seeds, but neither model shows a reliable gain in composer recognition, and an audio classifier trained on real pieces identifies the requested composer in only 30\% of generated pieces, which is not distinguishable from chance. The most useful next steps are a listening test with real participants, a tokeniser that models chords jointly instead of field by field, a richer renderer for the audio judge, and style statistics such as pitch-class and interval histograms. Code: \url{github.com/arvindxsharma/CSC-475-Project}.
+
+\bibliography{refs}
+
+\end{document}
