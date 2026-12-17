@@ -590,6 +590,28 @@ def render_composer_results() -> None:
         st.dataframe(pd.read_csv(cs).rename(columns={
             "source": "Source", "pieces": "Pieces", "notes_per_s": "Notes/s", "mean_abs_step": "Mean |pitch step|",
             "distinct_trigram": "Distinct 3-patterns", "recognition": "Recognition (circular for generated)"}), hide_index=True)
+    ac = real / "audio_classifier_summary.json"
+    if ac.exists():
+        a = json.loads(ac.read_text())
+        st.markdown("**Independent audio check (uses the genre lab's features and classifiers)**")
+        st.caption(
+            "Real pieces are rendered to audio and described with the genre lab's 68 librosa features. One of the "
+            "genre lab's five classifiers (chosen by cross-validation on training pieces only) learns the composer, "
+            "then judges generated pieces. This judge never saw the generators' likelihoods.")
+        m1, m2, m3 = st.columns(3)
+        m1.metric(f"Real test pieces ({a['best_classifier']})", f"{a['test_piece_accuracy']:.0%}",
+                  help=f"{a['n_test_pieces']} held-out pieces; chance {a['chance']:.0%}")
+        for col, name in zip((m2, m3), a["generated"]):
+            col.metric(f"Generated, {name}", f"{a['generated'][name]['piece_accuracy']:.0%}",
+                       help="Share of generated pieces whose requested composer was predicted")
+        comps_ac = a["composers"]
+        st.dataframe(pd.DataFrame(
+            {name: {c: a["generated"][name]["per_composer"].get(c, float("nan")) for c in comps_ac}
+             for name in a["generated"]}).style.format("{:.0%}"))
+        st.caption("Top features of a random forest: " + ", ".join(f"{n}" for n, _ in a["rf_top_features"][:6])
+                   + f". Accuracy on real test windows without tempo and loudness features: "
+                     f"{a['test_window_accuracy_without_tempo_loudness']:.0%} "
+                     f"(with them: {a['test_window_accuracy']:.0%}).")
     ds = real / "dataset_stats.csv"
     if ds.exists():
         with st.expander("Dataset statistics (PianoCoRe subset)"):
