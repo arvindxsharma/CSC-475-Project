@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from composer.demo_corpus import TEMPOS, build_demo_corpus
-from composer.midi_data import write_midi
+from composer.midi_data import read_midi_notes, write_midi
 from composer.model import ComposerModel
 from composer.synth import render_wav
 from genre.data import load_music4all
@@ -57,36 +57,76 @@ def composer_panel():
                    "for genuinely composer-specific output.")
     if source != "demo":
         st.caption("Model trained on real PianoCoRe performances (train split, split by piece).")
+    mode = st.radio("Mode", ["Single piece", "Side by side", "Continue a MIDI prompt"], horizontal=True)
     c1, c2, c3, c4 = st.columns(4)
     composer = c1.selectbox("Composer", model.composers)
-    seconds = c2.slider("Length (seconds)", 10, 120, 30, 5)
+    composer2 = None
+    if mode == "Side by side":
+        others = [c for c in model.composers if c != composer]
+        composer2 = c1.selectbox("Second composer", others)
+    seconds = c2.slider("Length (seconds)" if mode != "Continue a MIDI prompt" else "New music (seconds)",
+                        10, 120, 30, 5)
     creativity = c3.slider("Creativity", 0.0, 1.0, 0.5, 0.05,
                            help="Low = stays close to the composer's most common patterns; high = more surprising.")
     tempo = c4.slider("Tempo (BPM)", 50, 160, TEMPOS.get(composer, 100))
     seed = st.number_input("Seed (same seed → same piece)", 0, 10**6, 42)
     transformer = get_transformer()
     engine = st.radio("Model", ["n-gram", "Transformer"], horizontal=True) if transformer else "n-gram"
+    prompt_notes = None
+    if mode == "Continue a MIDI prompt":
+        up = st.file_uploader("Upload a short MIDI melody (at least 2 notes)", type=["mid", "midi"])
+        if up is not None:
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".mid") as f:
+                    f.write(up.getvalue()); f.flush()
+                    prompt_notes = read_midi_notes(f.name)[:200]
+            except Exception as exc:  # unreadable or empty MIDI
+                st.error(f"Could not read that MIDI file: {exc}")
+            if prompt_notes is not None and len(prompt_notes) < 2:
+                st.error("The prompt needs at least two notes.")
+                prompt_notes = None
+            elif prompt_notes:
+                st.caption(f"Prompt: {len(prompt_notes)} notes. The model continues it in the chosen composer's style.")
 
-    if st.button("🎼 Compose", type="primary"):
-        if engine == "Transformer":
-            notes = transformer.generate(composer, seconds, creativity, tempo, int(seed))
-        else:
-            notes = model.generate(composer, seconds, creativity, tempo, int(seed))
+    def make(comp, prompt=None):
+        gen = transformer if engine == "Transformer" else model
+        notes = gen.generate(comp, seconds, creativity, tempo, int(seed), prompt=prompt)
         with tempfile.NamedTemporaryFile(suffix=".mid") as f:
             write_midi(notes, f.name, tempo)
             midi_bytes = Path(f.name).read_bytes()
-        st.session_state["piece"] = dict(notes=notes, tempo=tempo, midi=midi_bytes,
-                                         wav=render_wav(notes, tempo), name=f"{composer.lower()}_{int(seed)}")
-    piece = st.session_state.get("piece")
-    if piece:
-        notes = piece["notes"]
-        st.audio(piece["wav"], format="audio/wav")
-        st.download_button("⬇️ Download MIDI", piece["midi"], f"{piece['name']}.mid", "audio/midi")
-        st.caption(f"{len(notes)} notes · {max(n.onset for n in notes) * 60 / piece['tempo'] / 4:.0f}s")
-        roll = pd.DataFrame({"time (s)": [n.onset * 60 / piece["tempo"] / 4 for n in notes],
-                             "pitch": [n.pitch for n in notes]})
-        st.scatter_chart(roll, x="time (s)", y="pitch", height=260)
+        return dict(notes=notes, tempo=tempo, midi=midi_bytes, wav=render_wav(notes, tempo),
+                    name=f"{comp.lower()}_{int(seed)}", composer=comp, n_prompt=len(prompt) if prompt else 0)
 
+    disabled = mode == "Continue a MIDI prompt" and not prompt_notes
+    if st.button("🎼 Compose", type="primary", disabled=disabled):
+        if mode == "Side by side":
+            st.session_state["pieces"] = [make(composer), make(composer2)]
+        elif mode == "Continue a MIDI prompt":
+            st.session_state["pieces"] = [make(composer, prompt_notes)]
+        else:
+            st.session_state["pieces"] = [make(composer)]
+        st.session_state["pieces_mode"] = mode
+    pieces = st.session_state.get("pieces")
+    if pieces and st.session_state.get("pieces_mode") == mode:
+        for col, piece in zip(st.columns(len(pieces)), pieces):
+            with col:
+                show_piece(piece, label=piece["composer"] if len(pieces) > 1 else None)
+
+
+def show_piece(piece, label=None):
+    """Audio player, MIDI download, caption and piano roll for one generated piece."""
+    notes = piece["notes"]
+    if label:
+        st.markdown(f"**{label}**")
+    st.audio(piece["wav"], format="audio/wav")
+    st.download_button("⬇️ Download MIDI", piece["midi"], f"{piece['name']}.mid", "audio/midi",
+                       key=f"dl_{piece['name']}_{piece['composer']}")
+    st.caption(f"{len(notes)} notes · {max(n.onset for n in notes) * 60 / piece['tempo'] / 4:.0f}s"
+               + (f" · first {piece['n_prompt']} notes are your prompt" if piece["n_prompt"] else ""))
+    roll = pd.DataFrame({"time (s)": [n.onset * 60 / piece["tempo"] / 4 for n in notes],
+                         "pitch": [n.pitch for n in notes],
+                         "part": ["prompt" if i < piece["n_prompt"] else "generated" for i, n in enumerate(notes)]})
+    st.scatter_chart(roll, x="time (s)", y="pitch", color="part", height=260)
 
 
 def render_dataset_panel() -> None:
@@ -534,7 +574,13 @@ def render_composer_results() -> None:
         return
     ng = json.loads((real / "heldout_summary.json").read_text())
     tf = json.loads((real / "transformer_summary.json").read_text()) if (real / "transformer_summary.json").exists() else None
-    st.caption(f"{ng['n_test_pieces']} held-out PianoCoRe pieces, split by piece. Each model is a single training run (no error bars).")
+    seeds = real / "transformer_seeds_summary.json"
+    sd = json.loads(seeds.read_text()) if seeds.exists() else None
+    st.caption(f"{ng['n_test_pieces']} held-out PianoCoRe pieces, split by piece. The metrics below are for the "
+               "seed-0 Transformer and the n-gram (single run)."
+               + (f" Over {sd['n_seeds']} Transformer seeds: perplexity {sd['median_ppl_mean']:.0f} ± "
+                  f"{sd['median_ppl_std']:.0f}, recognition {sd['recognition_mean']:.1%} ± "
+                  f"{sd['recognition_std']:.1%}." if sd else ""))
 
     a, b, c = st.columns(3)
     a.metric("n-gram median perplexity (order 1)", f"{ng['perplexity_by_order']['order1']:,.0f}")
@@ -612,6 +658,21 @@ def render_composer_results() -> None:
                    + f". Accuracy on real test windows without tempo and loudness features: "
                      f"{a['test_window_accuracy_without_tempo_loudness']:.0%} "
                      f"(with them: {a['test_window_accuracy']:.0%}).")
+    ss = real / "style_stats.json"
+    if ss.exists():
+        st.markdown("**Style statistics and novelty** (no classifier, no likelihood)")
+        sj = json.loads(ss.read_text())
+        st.dataframe(pd.DataFrame(sj).T.rename(columns={
+            "n": "Pieces", "js_own": "JS distance to own composer", "js_other": "JS distance to other composers",
+            "nearest_composer_accuracy": "Nearest composer correct", "copy_rate_4": "Copied 4-grams",
+            "copy_rate_8": "Copied 8-grams", "copy_rate_16": "Copied 16-grams"}).round(3))
+        st.caption("Copied n-grams: share of token n-grams that also occur in that composer's training pieces. "
+                   "The n-gram's style comes largely from copying; the Transformer is novel but less composer-specific.")
+    ca = real / "context_ablation.csv"
+    if ca.exists():
+        cdf = pd.read_csv(ca).groupby("window").median_ppl.agg(["mean", "std"]).round(1)
+        with st.expander("Transformer context-length ablation (inference-time window, 3 seeds)"):
+            st.dataframe(cdf.rename(columns={"mean": "Median perplexity (mean)", "std": "Std over seeds"}))
     ds = real / "dataset_stats.csv"
     if ds.exists():
         with st.expander("Dataset statistics (PianoCoRe subset)"):
