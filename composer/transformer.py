@@ -55,11 +55,11 @@ class ComposerTransformer(nn.Module):
         return sum(F.cross_entropy(l.reshape(-1, l.size(-1)), window[..., i].reshape(-1)) for i, l in enumerate(logits))
 
     @torch.no_grad()
-    def piece_nll(self, tokens, composer, stride=128, device="cpu"):
+    def piece_nll(self, tokens, composer, stride=128, device="cpu", window=None):
         """Total nats and token count for a token list, scoring each token once with up to ctx-1 tokens of context."""
         self.eval()
         t = encode(tokens).to(device)
-        n, W = len(t), self.ctx
+        n, W = len(t), min(window or self.ctx, self.ctx)
         ci = torch.tensor([self.composers.index(composer)], device=device)
         total, counted, start = 0.0, 0, 0
         while counted < n:
@@ -78,7 +78,8 @@ class ComposerTransformer(nn.Module):
         return total, n
 
     @torch.no_grad()
-    def generate(self, composer, seconds=30, creativity=0.5, tempo_bpm=100, seed=None, device="cpu"):
+    def generate(self, composer, seconds=30, creativity=0.5, tempo_bpm=100, seed=None, device="cpu", prompt=None):
+        """Generate a piece; with `prompt` (>= 2 notes) continue it for `seconds` of new music."""
         self.eval()
         g = torch.Generator(device="cpu")
         if seed is not None:
@@ -89,6 +90,16 @@ class ComposerTransformer(nn.Module):
         limit = seconds * tempo_bpm / 60 * 4
         hist = torch.zeros(1, 1, 4, dtype=torch.long, device=device)      # placeholder for BOS position
         pitch, onset, notes = 60, 0, []
+        if prompt:
+            if len(prompt) < 2:
+                raise ValueError("The prompt needs at least two notes.")
+            from .midi_data import tokenize
+            ordered = sorted(prompt, key=lambda n: (n.onset, n.pitch))
+            ptoks, _ = tokenize(ordered)
+            notes = list(ordered)
+            pitch, onset = ordered[-1].pitch, ordered[-1].onset
+            limit += onset
+            hist = torch.cat([hist, encode(ptoks)[None].to(device)], dim=1)
         while onset < limit:
             ctx = hist[:, -self.ctx:]
             logits = self.forward(ctx, ci)

@@ -13,7 +13,7 @@ import random
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from .midi_data import (GRID, MAX_DUR, Note, Token, discover_pieces, read_midi_notes,
+from .midi_data import (GRID, MAX_DUR, Note, Token, discover_pieces, read_midi_notes, tokenize,
                         tokenize)
 
 VOCAB = 49 * 17 * 32 * 8   # size of the token space (pitch delta x gap x duration x velocity bucket)
@@ -62,20 +62,33 @@ class ComposerModel:
 
     # ---- generation ----
     def generate(self, composer: str, seconds: float = 30, creativity: float = 0.5,
-                 tempo_bpm: float = 100, seed: int | None = None) -> list[Note]:
+                 tempo_bpm: float = 100, seed: int | None = None,
+                 prompt: list[Note] | None = None) -> list[Note]:
+        """Generate a piece. With `prompt` (>= 2 notes) the piece continues it: the prompt notes are returned first
+        and `seconds` of new music follow, conditioned on the prompt's last tokens."""
         if composer not in self.tables:
             raise KeyError(f"unknown composer {composer!r}; have {self.composers}")
         rng = random.Random(seed)
         tabs = self.tables[composer]
         temp = 0.4 + 1.4 * creativity
-        start_opts, start_ws = zip(*self.starts[composer].items())
-        pitch, vb = rng.choices(start_opts, start_ws)[0]
-        pitch = max(LOW + 12, min(HIGH - 12, pitch))
         beats_per_unit = 1 / GRID
-        limit_units = seconds * tempo_bpm / 60 / beats_per_unit
-
-        notes = [Note(0, 4, pitch, vb * 16 + 8)]
-        onset, history = 0, []
+        span_units = seconds * tempo_bpm / 60 / beats_per_unit
+        if prompt:
+            if len(prompt) < 2:
+                raise ValueError("The prompt needs at least two notes.")
+            ordered = sorted(prompt, key=lambda n: (n.onset, n.pitch))
+            ptoks, _ = tokenize(ordered)
+            notes = list(ordered)
+            pitch, onset = ordered[-1].pitch, ordered[-1].onset
+            history = list(ptoks[-self.order:])
+            limit_units = onset + span_units
+        else:
+            start_opts, start_ws = zip(*self.starts[composer].items())
+            pitch, vb = rng.choices(start_opts, start_ws)[0]
+            pitch = max(LOW + 12, min(HIGH - 12, pitch))
+            limit_units = span_units
+            notes = [Note(0, 4, pitch, vb * 16 + 8)]
+            onset, history = 0, []
         while onset < limit_units:
             k = min(self.order, len(history))
             if k > 1 and rng.random() < creativity * 0.4:

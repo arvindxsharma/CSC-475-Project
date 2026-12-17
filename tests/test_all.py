@@ -32,3 +32,18 @@ def test_composer_roundtrip_and_generation(tmp_path):
 def test_genre_modules_import():
     import genre.dataset, genre.experiments, genre.plots, genre.results  # noqa: F401
     assert len(features.feature_names()) == 68
+
+
+def test_prompt_continuation(tmp_path):
+    import pytest
+    root = build_demo_corpus(tmp_path / "midi", pieces_per_composer=4)
+    m = ComposerModel(3)
+    m.fit_directory(root, log=lambda *_: None)
+    prompt = m.generate("Bach", 5, 0.3, 100, seed=5)[:12]
+    out = m.generate("Chopin", 8, 0.5, 100, seed=1, prompt=prompt)
+    assert out[:12] == sorted(prompt, key=lambda n: (n.onset, n.pitch))      # prompt kept first
+    assert len(out) > 12 and out[-1].onset > prompt[-1].onset               # new music follows
+    assert out == m.generate("Chopin", 8, 0.5, 100, seed=1, prompt=prompt)   # deterministic
+    assert all(LOW <= n.pitch <= HIGH for n in out[12:])
+    with pytest.raises(ValueError):
+        m.generate("Bach", 5, 0.5, 100, prompt=prompt[:1])
