@@ -28,13 +28,22 @@
 \begin{document}
 \maketitle
 \begin{abstract}
-We built a web application that writes short piano pieces in the style of a chosen classical composer, together with an audio genre-classification lab, and used the lab's features and classifiers as an independent judge of the generated music. Using 408 real PianoCoRe pieces by five composers (split by piece into 346 for training and 62 for testing), we trained a per-composer n-gram baseline and a composer-conditioned Transformer. Across five training seeds the Transformer reaches a median held-out perplexity of \seedpplmean{} $\pm$ \seedpplstd{}, against 2,176 for the best n-gram, and is better on every test piece for every seed; a likelihood-based composer check is right for \seedrecmean{}\% $\pm$ \seedrecstd{}\% of pieces (n-gram 64.5\%, chance 20\%). Because that check uses the generators' own likelihoods, we added an independent test: real pieces are rendered to audio, described with the genre lab's 68 librosa features, and a classifier chosen by grouped cross-validation reaches 58\% piece-level accuracy on real test pieces, but recognises the requested composer in only 30\% of generated pieces for both models (chance 20\%, 95\% interval 19--44\%). Style histograms and a novelty measure add that the n-gram copies training material (82\% of its 4-token patterns occur in the training pieces) while the Transformer is novel but less composer-specific. Generated pieces therefore carry much less composer-specific information than likelihood-based recognition suggested. The report gives each author's individual results, the status of every performance indicator, and what did not work.
+We built a web application that writes short piano pieces in the style of a chosen classical composer (Arvind Sharma) together with an audio genre-classification lab (Sunghun Cho), and \emph{linked the two parts}: the lab's feature extractor and classifiers, reused unchanged, act as an independent judge of the generated music, and both parts share one app. Using 408 real PianoCoRe pieces by five composers (split by piece into 346 for training and 62 for testing), we trained a per-composer n-gram baseline and a composer-conditioned Transformer. Across five training seeds the Transformer reaches a median held-out perplexity of \seedpplmean{} $\pm$ \seedpplstd{}, against 2,176 for the best n-gram, and is better on every test piece for every seed; a likelihood-based composer check is right for \seedrecmean{}\% $\pm$ \seedrecstd{}\% of pieces (n-gram 64.5\%, chance 20\%). Because that check uses the generators' own likelihoods, we added an independent test: real pieces are rendered to audio, described with the genre lab's 68 librosa features, and a classifier chosen by grouped cross-validation reaches 58\% piece-level accuracy on real test pieces, but recognises the requested composer in only 30\% of generated pieces for both models (chance 20\%, 95\% interval 19--44\%). Style histograms and a novelty measure add that the n-gram copies training material (82\% of its 4-token patterns occur in the training pieces) while the Transformer is novel but less composer-specific. Generated pieces therefore carry much less composer-specific information than likelihood-based recognition suggested. The report gives each author's individual results, the status of every performance indicator, and what did not work.
 \end{abstract}
 
 \section{Introduction}\label{sec:introduction}
 Two years ago there was news that a previously unknown piece by Mozart had been discovered. That made us curious about a different question: can a model write completely \emph{new} works in the style of Mozart, and of other famous composers? Our system takes a composer, a length and a creativity level and returns a piano piece that can be played in the browser and downloaded as MIDI.
 
 The project had three members; one left during the term, and the work was redivided between the two remaining graduate students. \textbf{Arvind Sharma} owns everything on the composer side: the PianoCoRe data pipeline, tokenisation, the n-gram and Transformer generators, the creativity control, the evaluation and the web application. \textbf{Sunghun Cho} owns the genre-classification lab on Music4All, which contributes the audio features and classifiers. The listening test that was planned for the third member is implemented but has no participants, so we report no human ratings.
+
+\textbf{How the two parts are linked.} The composer part works on symbolic music and the genre lab on audio, so at first they were separate. We connected them in three ways (Figure~\ref{fig:arch}, Section~\ref{sec:link}). (1) \emph{Shared code:} the composer part imports the genre lab's feature extractor (68 librosa features) and its five classifiers without changing a line, and uses its metrics. (2) \emph{Shared pipeline:} generated pieces are rendered to audio and judged by genre-lab classifiers trained only on real pieces, an independent check that does not use the generators' own likelihoods. The lab's scaling and augmentation experiments were also run on composer audio. (3) \emph{Shared app:} both parts are tabs of one Streamlit application, and the composer tab shows the result of the audio check.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figs/architecture_final.pdf}
+\caption{How the two parts are linked. Top row: composer part (Arvind Sharma). Orange boxes: genre-lab code (Sunghun Cho) reused unchanged as an independent judge of the generated music. Both parts also share one Streamlit app.}
+\label{fig:arch}
+\end{figure}
 
 Our contributions are: (i) a transposition-invariant four-field token representation for composer-conditioned piano generation; (ii) a controlled comparison of an n-gram model and a Transformer on the same real data, with five training seeds; (iii) an \emph{independent} audio-based evaluation of generated music that reuses the genre lab's code, linking the two halves of the project (Section~\ref{sec:link}); (iv) a style and novelty analysis that shows how the n-gram's apparent style comes from copying; and (v) a Streamlit app that exposes both parts. We pay particular attention to what the results do \emph{not} show.
 
@@ -71,13 +80,6 @@ It has 4 pre-norm layers, width 256, 4 heads, a 256-token context and 3.3\,M par
 \mathrm{PPL} = \exp\!\Big(-\tfrac{1}{N}\textstyle\sum_{i=1}^{N}\log P(x_i\mid x_{<i})\Big),
 \end{equation}
 with pieces truncated to 1,500 tokens (the Transformer uses sliding windows of 256 tokens). \emph{Likelihood recognition} assigns each piece to the composer whose model gives the highest likelihood (chance 20\%).
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.95\columnwidth]{figs/architecture_final.pdf}
-\caption{System overview. Both generators share one token representation. Orange boxes: the independent audio check, which reuses the genre lab's feature extractor and classifiers.}
-\label{fig:arch}
-\end{figure}
 
 \textbf{Web app.} A Streamlit app offers composer, length (10--120\,s), creativity, tempo, seed and model (n-gram or Transformer) inputs, an audio preview, a MIDI download, a piano-roll view, the evaluation results, and the genre lab in a second tab.
 
