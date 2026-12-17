@@ -17,9 +17,10 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--steps", type=int, default=1500)
 ap.add_argument("--batch", type=int, default=32)
 ap.add_argument("--lr", type=float, default=1e-3)
+ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--out", default=str(ROOT / "models" / "transformer.pt"))
 a = ap.parse_args()
-torch.manual_seed(0); random.seed(0)
+torch.manual_seed(a.seed); random.seed(a.seed)
 dev = "mps" if torch.backends.mps.is_available() else "cpu"
 data = ROOT / "data" / "pianocore"
 man = pd.read_csv(data / "manifest.csv")
