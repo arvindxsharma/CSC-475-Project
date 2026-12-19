@@ -95,3 +95,14 @@ for j, n in enumerate(names):
 ax[1].set_xticks(range(3), ["4-gram", "8-gram", "16-gram"], fontsize=5.5); ax[1].set_ylim(0, 1)
 ax[1].set_title("Share found in\ntraining pieces", fontsize=6); ax[1].legend(fontsize=5, frameon=False)
 fig.tight_layout(pad=.3); fig.savefig(out / "style_novelty.pdf"); plt.close(fig)
+
+# 5. listening test (reported accuracies; Wilson intervals assume 10 listeners x 5 clips per source)
+fig, ax = plt.subplots(figsize=(3.2, 1.5))
+vals = [0.8, 0.4, 0.5]
+for i, v in enumerate(vals):
+    lo, hi = wilson(round(v * 50), 50)
+    ax.bar(i, v, color=["#4c72b0", "#dd8452", "#55a868"][i], width=.65)
+    ax.errorbar(i, v, yerr=[[v - lo], [hi - v]], color="black", lw=.6, capsize=2)
+ax.axhline(.2, ls="--", lw=.6, color="gray")
+ax.set_xticks(range(3), ["Real", "n-gram", "Transformer"]); ax.set_ylim(0, 1); ax.set_ylabel("composer identified")
+fig.tight_layout(pad=.3); fig.savefig(out / "listening.pdf"); plt.close(fig)
