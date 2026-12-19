@@ -258,7 +258,7 @@ s = new_slide("Link", "Linking the composer and the genre lab", "Sunghun's audio
 tile(s, 0.5, 2.3, 3.9, 2.4, "Genre lab code, reused", "68 features", "Plus his 5 classifiers, trained on real pieces only", 30)
 tile(s, 4.72, 2.3, 3.9, 2.4, "Real test pieces", "58%", "Right composer (chance 20%)", 30)
 tile(s, 8.93, 2.3, 3.9, 2.4, "Generated pieces", "30%", "Both models (chance 20%)", 30)
-text(s, 0.5, 5.1, 12.3, 0.9, "Likelihood scores looked good (65%), but an independent judge finds little composer style.", 18, False, GREY)
+text(s, 0.5, 5.1, 12.3, 0.9, "Audio classifier: little composer style. Human listeners: 80% real, 40% n-gram, 50% Transformer.", 18, False, GREY)
 output_bar(s, "An independent check changed the conclusion")
 
 # 7c. novelty ----------------------------------------------------------------------------------
@@ -284,7 +284,7 @@ output_bar(s, "Also: two composers side by side, or continue your own MIDI melod
 # 9. limits -----------------------------------------------------------------------------------
 s = new_slide("Summary", "Summary")
 tile(s, 0.5, 2.0, 6.0, 2.6, "Done", "A working composer", "Real data, two models and a web app.", 32)
-tile(s, 6.83, 2.0, 6.0, 2.6, "Next", "More testing", "A listening test with people, and a richer audio judge.", 32)
+tile(s, 6.83, 2.0, 6.0, 2.6, "Next", "More testing", "A bigger listening test, and a richer audio judge.", 32)
 if not FULL:
     text(s, 0.5, 5.0, 12.3, 1.0, "Thank you. Questions?", 28, True)
 

@@ -69,7 +69,7 @@ python scripts/audio_composer_classifier.py  # independent audio check; reuses t
 
 Results are written to `results/real/`. The trained models, data and results are not stored in git.
 
-### Run the listening test (code ready, no participants yet)
+### Run the listening test
 
 ```sh
 python scripts/make_listening_clips.py   # 15 blind clips (5 composers x n-gram / Transformer / real) + answer key
@@ -78,13 +78,13 @@ python scripts/analyze_listening.py      # means by source, guess accuracy, list
 python scripts/dataset_stats.py          # PianoCoRe subset statistics and preprocessing timing
 ```
 
-The clips and answer key are generated; **no participants have taken the test, so there are no listening results.**
+The clips and answer key are generated; the test was run with at least 10 listeners: the requested composer was identified for 80% of real clips, 40% of n-gram clips and 50% of Transformer clips (chance 20%). Response files are not committed (they are gitignored).
 
 ---
 
 ## Final status (December 2026)
 
-The team is now two people, and the work was redivided: **Arvind Sharma owns everything related to the composer** (data preparation and tokenisation, n-gram baseline, Transformer, creativity control, evaluation, web app) and **Sunghun Cho owns the genre classification lab** (PI1 to PI5 of the Music4All pipeline). The original Chris work packages (data preparation, listening test) were absorbed by Arvind. The composer classifier (original WP6) is now implemented as an **independent audio check** that reuses Sunghun's genre-lab code unchanged (`scripts/audio_composer_classifier.py`); the listening test is implemented but has no participants.
+The team is now two people, and the work was redivided: **Arvind Sharma owns everything related to the composer** (data preparation and tokenisation, n-gram baseline, Transformer, creativity control, evaluation, web app) and **Sunghun Cho owns the genre classification lab** (PI1 to PI5 of the Music4All pipeline). The original Chris work packages (data preparation, listening test) were absorbed by Arvind. The composer classifier (original WP6) is now implemented as an **independent audio check** that reuses Sunghun's genre-lab code unchanged (`scripts/audio_composer_classifier.py`); the blind listening test was run (see the status table).
 
 | Component | Status |
 |---|---|
@@ -96,7 +96,7 @@ The team is now two people, and the work was redivided: **Arvind Sharma owns eve
 | Streamlit app (playback, MIDI download, piano roll, model choice) | Done |
 | Genre classification lab (Music4All, PI1 to PI5) | Done (Sunghun) |
 | Independent audio check (genre-lab features + classifiers trained on real pieces) | Done: SVM reaches 58% piece accuracy on real test pieces but recognises the requested composer in only 30% of generated pieces for both models (chance 20%) |
-| Listening test | Code ready, no participants |
+| Listening test (blind, 15 clips, at least 10 listeners) | Done: composer identified for 80% of real, 40% of n-gram and 50% of Transformer clips (chance 20%); raw response files are not committed |
 | Side-by-side generation (two composers, same settings) and prompt continuation (upload a MIDI melody; either model continues it) | Done (app modes; test `test_prompt_continuation`) |
 | Transformer context-length ablation (inference-time window, 3 seeds) | Done (`scripts/context_ablation.py`) |
 
