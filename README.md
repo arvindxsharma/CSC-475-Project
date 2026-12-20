@@ -2,7 +2,7 @@
 
 **CSC 475 (Fall 2026) – Project Design Specification**
 
-**Team:** Arvind Sharma (MADS, V01098252), Sunghun Cho (MADS, V01114159). Christopher Rudzki (undergraduate) was part of the original design specification but is no longer on the team; his work packages were redistributed (see *Final status*).
+**Team:** Arvind Sharma (MADS, V01098252), Sunghun Cho (MADS, V01114159).
 
 ---
 
@@ -84,7 +84,7 @@ The clips and answer key are generated; the test was run with at least 10 listen
 
 ## Final status (December 2026)
 
-The team is now two people, and the work was redivided: **Arvind Sharma owns everything related to the composer** (data preparation and tokenisation, n-gram baseline, Transformer, creativity control, evaluation, web app) and **Sunghun Cho owns the genre classification lab** (PI1 to PI5 of the Music4All pipeline). The original Chris work packages (data preparation, listening test) were absorbed by Arvind. The composer classifier (original WP6) is now implemented as an **independent audio check** that reuses Sunghun's genre-lab code unchanged (`scripts/audio_composer_classifier.py`); the blind listening test was run (see the status table).
+The team is two people: **Arvind Sharma owns everything related to the composer** (data preparation and tokenisation, n-gram baseline, Transformer, creativity control, evaluation, web app) and **Sunghun Cho owns the genre classification lab** (PI1 to PI5 of the Music4All pipeline). Data preparation and the listening test are also Arvind's. The composer classifier (original WP6) is now implemented as an **independent audio check** that reuses Sunghun's genre-lab code unchanged (`scripts/audio_composer_classifier.py`); the blind listening test was run (see the status table).
 
 | Component | Status |
 |---|---|
@@ -182,9 +182,9 @@ Dates after Oct 15 are our own plan and should be adjusted to the course calenda
 | Dates (2026) | Objective |
 |---|---|
 | Oct 16 – 25 | Obtain PianoCoRe and Music4All; inspect metadata; choose composers and subset; real-data loaders working |
-| Oct 26 – Nov 8 | Tokenised PianoCoRe dataset (Chris); n-gram baseline trained on real data (Arvind); Music4All feature extraction and five-classifier comparison (Sunghun) |
-| Nov 9 – 22 | Transformer training and generation (Arvind); timing/scaling, augmentation study and composer classifier (Sunghun); listening-test design and clip selection (Chris) |
-| Nov 23 – Dec 1 | Objective metrics (Sunghun); listening test run (Chris); app polish (Arvind) |
+| Oct 26 – Nov 8 | Tokenised PianoCoRe dataset (Arvind); n-gram baseline trained on real data (Arvind); Music4All feature extraction and five-classifier comparison (Sunghun) |
+| Nov 9 – 22 | Transformer training and generation (Arvind); timing/scaling, augmentation study and composer classifier (Sunghun); listening-test design and clip selection (Arvind) |
+| Nov 23 – Dec 1 | Objective metrics (Sunghun); listening test run (Arvind); app polish (Arvind) |
 | Dec 2 – 8 | Final experiments, writing the final report in ISMIR format, demo |
 ---
 
@@ -202,23 +202,23 @@ Dates after Oct 15 are our own plan and should be adjusted to the course calenda
 
 ## 7. Team Roles and Workload
 
-The two MADS students take on more of the project than the undergraduate teammate. We split the work into work packages (WP) so that each person owns a clear, independent part with a defined hand-off to the others.
+The two team members split the work into work packages (WP) so that each person owns a clear, independent part with a defined hand-off to the others.
 
 | Work package | Owner |
 |---|---|
-| WP1: PianoCoRe data preparation and tokenisation | Chris |
+| WP1: PianoCoRe data preparation and tokenisation | Arvind |
 | WP2: n-gram baseline generator on real data | Arvind |
 | WP3: Transformer generator, composer conditioning, creativity control | Arvind |
 | WP4: Streamlit web app, playback, MIDI download | Arvind |
 | WP5: Music4All genre classification, timing/scaling, augmentation | Sunghun |
 | WP6: Composer classifier and objective style metrics (evaluation) | Sunghun |
-| WP7: Listening test (design, run, analysis) | Chris |
+| WP7: Listening test (design, run, analysis) | Arvind |
 | WP8: README, progress and final report | Shared; Arvind edits, each member writes their own section |
 
 
-1. Chris delivers a tokenised, split-by-piece PianoCoRe dataset (a documented file format and loader) by Nov 8; Arvind's and Sunghun's models train on it.
-2. Until then, Arvind and Sunghun will use a small hand-picked set of real MIDI files so they are not blocked.
-3. Sunghun delivers the composer classifier and metric scripts by Nov 22; Chris uses the metrics to choose clips for the listening test.
+1. Arvind prepares a tokenised, split-by-piece PianoCoRe dataset (a documented file format and loader) by Nov 8, and the composer models train on it.
+2. Until then, Arvind uses a small hand-picked set of real MIDI files so the model work is not blocked.
+3. Sunghun delivers the composer classifier and metric scripts by Nov 22; Arvind uses the metrics to choose clips for the listening test.
 
 
 ## 8. Individual objective
@@ -261,7 +261,7 @@ The two MADS students take on more of the project than the undergraduate teammat
 - PI4 (expected): apply the classifier and metrics to generated pieces from the n-gram and Transformer models and report how often the intended composer is recognised
 - PI5 (advanced): test robustness with transposition augmentation and a held-out-composer analysis, and measure novelty (longest note sequence copied from the training pieces), discussing the "horse" risk [16]
 
-### Christopher Rudzki
+### Arvind Sharma: data preparation and listening test
 ---
 
 **Objective 1: prepare the PianoCoRe data for modelling**
