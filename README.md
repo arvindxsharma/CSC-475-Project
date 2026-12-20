@@ -78,7 +78,7 @@ python scripts/analyze_listening.py      # means by source, guess accuracy, list
 python scripts/dataset_stats.py          # PianoCoRe subset statistics and preprocessing timing
 ```
 
-The clips and answer key are generated; the test was run with at least 10 listeners: the requested composer was identified for 80% of real clips, 40% of n-gram clips and 50% of Transformer clips (chance 20%). Response files are not committed (they are gitignored).
+The clips and answer key are generated; the test was run with at least 10 listeners: the requested composer was identified for 80% of real clips, 40% of n-gram clips and 50% of Transformer clips (chance 20%).
 
 ---
 
@@ -96,7 +96,7 @@ The team is two people: **Arvind Sharma owns everything related to the composer*
 | Streamlit app (playback, MIDI download, piano roll, model choice) | Done |
 | Genre classification lab (Music4All, PI1 to PI5) | Done (Sunghun) |
 | Independent audio check (genre-lab features + classifiers trained on real pieces) | Done: SVM reaches 58% piece accuracy on real test pieces but recognises the requested composer in only 30% of generated pieces for both models (chance 20%) |
-| Listening test (blind, 15 clips, at least 10 listeners) | Done: composer identified for 80% of real, 40% of n-gram and 50% of Transformer clips (chance 20%); raw response files are not committed |
+| Listening test (blind, 15 clips, at least 10 listeners) | Done: composer identified for 80% of real, 40% of n-gram and 50% of Transformer clips (chance 20%) |
 | Side-by-side generation (two composers, same settings) and prompt continuation (upload a MIDI melody; either model continues it) | Done (app modes; test `test_prompt_continuation`) |
 | Transformer context-length ablation (inference-time window, 3 seeds) | Done (`scripts/context_ablation.py`) |
 
